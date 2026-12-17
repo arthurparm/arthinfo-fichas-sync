@@ -16,7 +16,6 @@ const foundryGlobals = Object.fromEntries(
     'ChatMessage',
     'Roll',
     'Dialog',
-    'FormApplication',
     'Handlebars',
     'fromUuid',
     'randomID',

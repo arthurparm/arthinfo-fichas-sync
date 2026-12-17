@@ -50,17 +50,18 @@ function openStatusPanel() {
   statusPanel.render({ force: true });
 }
 
-class StatusPanelMenuApp extends FormApplication {
-  constructor() {
-    super({});
-  }
-
-  render() {
-    openStatusPanel();
-    return this;
-  }
-
-  async _updateObject() {}
+// Botão do painel de configurações do módulo (game.settings.registerMenu exige
+// uma classe de aplicação). Não é uma janela: ao ser aberta, só chama `open`.
+// ApplicationV2 (v13+); o FormApplication antigo é deprecado e sai na v16.
+// Criada no `init`, quando foundry.applications.api já existe.
+function createMenuApp(open) {
+  const { ApplicationV2 } = foundry.applications.api;
+  return class ArthinfoMenuApp extends ApplicationV2 {
+    async render() {
+      open();
+      return this;
+    }
+  };
 }
 
 async function unlinkActor(actor, message) {
@@ -154,22 +155,9 @@ async function openDraftSelector(actor) {
   new DraftSelectorDialog(apiClient, actor, syncManager).render(true);
 }
 
-// Adaptador mínimo pra aparecer como botão no painel de configurações do
-// módulo (game.settings.registerMenu exige uma classe estilo Application).
-// Se o botão não renderizar certinho na sua versão do Foundry, use o macro
-// documentado no README (game.modules.get(MODULE_ID).api.openCompendiumSync()).
-class CompendiumSyncMenuApp extends FormApplication {
-  constructor() {
-    super({});
-  }
-
-  render() {
-    openCompendiumSyncDialog();
-    return this;
-  }
-
-  async _updateObject() {}
-}
+// Se o botão do menu de configurações não renderizar certinho na sua versão do
+// Foundry, use o macro documentado no README
+// (game.modules.get(MODULE_ID).api.openCompendiumSync()).
 
 Hooks.once('init', () => {
   game.settings.register(MODULE_ID, 'mesaKey', {
@@ -196,7 +184,7 @@ Hooks.once('init', () => {
     label: 'Abrir Sincronização',
     hint: 'Escolhe quais compêndios de itens do mundo sincronizar com a sua mesa (usa a Chave da mesa), pra alimentar o seletor de equipamento do site. Também limpa o que você já enviou.',
     icon: 'fas fa-box-open',
-    type: CompendiumSyncMenuApp,
+    type: createMenuApp(openCompendiumSyncDialog),
     restricted: true
   });
 
@@ -205,7 +193,7 @@ Hooks.once('init', () => {
     label: 'Abrir painel',
     hint: 'Mostra se a API está no ar, a conexão de cada Ator vinculado, a última sincronização, o erro mais recente e quem da mesa está com a ficha aberta no site.',
     icon: 'fas fa-signal',
-    type: StatusPanelMenuApp,
+    type: createMenuApp(openStatusPanel),
     restricted: true
   });
 
@@ -342,7 +330,8 @@ Hooks.on('deleteActiveEffect', (effect, options, userId) => {
 
 // Compatibilidade Ampla: Injetando botão tanto em ApplicationV1 (Legado) quanto ApplicationV2 (Novo v13+)
 
-// Hook para janelas baseadas na API V1 do Foundry (Fichas antigas e alguns módulos)
+// Hook para janelas baseadas na API V1 do Foundry (fichas legadas de outros
+// sistemas/módulos). Só dispara para elas; a ficha do dnd5e usa o hook V2 abaixo.
 Hooks.on('getActorSheetHeaderButtons', (app, buttons) => {
   const actor = app.object;
   if (!actor || actor.documentName !== 'Actor') return;
