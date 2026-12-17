@@ -26,4 +26,13 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # FDD-73: a URL do backend vai embutida no build. Build de produção com
+      # localhost seria um módulo que não fala com a API de verdade.
+      - name: Build não aponta para localhost
+        run: |
+          if grep -q 'localhost:3000' dist/module.js; then
+            echo "dist/module.js contém 'localhost:3000': a URL do backend de dev vazou para o build." >&2
+            grep -o '.\{40\}localhost:3000.\{40\}' dist/module.js | head -3 >&2
+            exit 1
+          fi
       - run: npm run test:version
