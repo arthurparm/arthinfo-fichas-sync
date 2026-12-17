@@ -41,15 +41,24 @@ import { SyncStatusTracker } from './sync-status.js';
 // Ator. Um timer único para todos fazia a edição de um Ator cancelar a de
 // outro editado no mesmo segundo, e a primeira nunca era enviada (FDD-75: o
 // painel mostraria "pendente" para sempre).
-export function debounceByActor(func, wait) {
-  const timers = new Map();
+//
+// `maxWait` limita o adiamento: edição contínua (arrastar um slider, digitar)
+// reiniciava o timer sem parar e o envio só saía depois que o Ator sossegava.
+export function debounceByActor(func, wait, maxWait = 10_000) {
+  const pending = new Map();
   return function(actor, ...rest) {
     const key = actor?.id;
-    clearTimeout(timers.get(key));
-    timers.set(key, setTimeout(() => {
-      timers.delete(key);
-      func.call(this, actor, ...rest);
-    }, wait));
+    const now = Date.now();
+    const startedAt = pending.get(key)?.startedAt ?? now;
+    clearTimeout(pending.get(key)?.timer);
+    const delay = Math.max(0, Math.min(wait, startedAt + maxWait - now));
+    pending.set(key, {
+      startedAt,
+      timer: setTimeout(() => {
+        pending.delete(key);
+        func.call(this, actor, ...rest);
+      }, delay),
+    });
   };
 }
 
@@ -108,7 +117,8 @@ function preparedItemUpdate(lItem, sanitizedRemoteItem, remoteId) {
     if (rItemClean.flags?.[scope]) delete rItemClean.flags[scope];
   }
 
-  const changed = JSON.stringify(lItemClean) !== JSON.stringify(rItemClean);
+  // deepEqual não depende da ordem das chaves (JSON.stringify dependia).
+  const changed = !deepEqual(lItemClean, rItemClean);
   const flagFix = legacyModuleFlagDeletions(lItem);
   if (!changed && !flagFix) return null;
   if (!changed) return { flagFix };
@@ -235,6 +245,70 @@ function serializeActorEffects(actor, imgOf) {
   return collectApplicableEffects(actor)
     .filter((effect) => effect?.name && !isEnchantmentEffect(effect))
     .map((effect) => serializeEffectEntry(effect, actor, imgOf));
+}
+
+// Passos 1 a 2c de aplicar a ficha do site no Ator: o que mudou nos campos
+// mapeados, nas características e nas proficiências. Devolve o objeto do
+// `actor.update` (vazio se nada mudou). `changedOnSite(path)` diz se o site mexeu
+// no campo desde a última ficha aplicada (FDD-162).
+function collectRemoteActorUpdates(actor, data, { seedFromActor, changedOnSite }) {
+  const updateData = {};
+  const remoteMaxHp = foundry.utils.getProperty(data, 'derivedStats.maxHp');
+  const siteHasNoHp = typeof remoteMaxHp === 'number' && remoteMaxHp <= 0;
+
+  // 1. Processamento dinâmico de todos os atributos mapeados
+  for (const [foundryPath, firebasePath] of (seedFromActor ? [] : Object.entries(ATTR_MAP))) {
+    if (foundryPath.startsWith('system.abilities')) continue;
+    if (ONE_WAY_FOUNDRY_TO_SITE.has(foundryPath)) continue;
+    // Ficha sem PV máximo (0 herdado de Ator sem classe): o hp.value dela
+    // não é um PV real e não pode zerar o Ator ao reconectar (FDD-90).
+    if (siteHasNoHp && foundryPath.startsWith('system.attributes.hp.')) continue;
+    if (!changedOnSite(firebasePath)) continue;
+    const remoteValue = foundry.utils.getProperty(data, firebasePath);
+    if (NON_BLANK_FOUNDRY_PATHS.has(foundryPath) && (typeof remoteValue !== 'string' || !remoteValue.trim())) continue;
+    const localValue = foundry.utils.getProperty(actor, foundryPath);
+    if (remoteValue !== undefined && remoteValue !== null && remoteValue !== localValue) {
+      updateData[foundryPath] = remoteValue;
+    }
+  }
+
+  // 2. Processamento Específico: Atributos com Bônus Racial
+  (seedFromActor ? [] : ABILITY_KEYS).forEach(({ foundry: ab, firebase: fbKey }) => {
+    if (!changedOnSite(`attributes.scores.${fbKey}`) && !changedOnSite(`attributes.originBonuses.${fbKey}`)) return;
+    const currentVal = actor.system.abilities?.[ab]?.value || 0;
+    const baseScore = foundry.utils.getProperty(data, `attributes.scores.${fbKey}`) || 10;
+    const racialBonus = foundry.utils.getProperty(data, `attributes.originBonuses.${fbKey}`) || 0;
+
+    const remoteVal = baseScore + racialBonus;
+    if (currentVal !== remoteVal) {
+      updateData[`system.abilities.${ab}.value`] = remoteVal;
+    }
+  });
+
+  // 2b. Proficiência de resistência (0/1 no Foundry, booleano no site)
+  (seedFromActor ? [] : ABILITY_KEYS).forEach(({ foundry: ab, firebase: fbKey }) => {
+    if (!changedOnSite(`proficiencies.savingThrows.${fbKey}`)) return;
+    const remoteProficient = foundry.utils.getProperty(data, `proficiencies.savingThrows.${fbKey}`);
+    if (remoteProficient === undefined) return;
+    const remoteVal = remoteProficient ? 1 : 0;
+    const currentVal = actor.system.abilities?.[ab]?.proficient ?? 0;
+    if (currentVal !== remoteVal) {
+      updateData[`system.abilities.${ab}.proficient`] = remoteVal;
+    }
+  });
+
+  // 2c. Proficiência de perícia (0/0.5/1/2 no Foundry <-> false/'half'/true/'expertise' no site, FDD-10)
+  (seedFromActor ? [] : SKILL_KEY_MAP).forEach(({ foundry: sk, id }) => {
+    if (!changedOnSite(`proficiencies.skills.${id}`)) return;
+    const remoteLevel = foundry.utils.getProperty(data, `proficiencies.skills.${id}`);
+    if (remoteLevel === undefined) return;
+    const remoteVal = proficiencyLevelToFoundrySkillValue(remoteLevel);
+    const currentVal = actor.system.skills?.[sk]?.value ?? 0;
+    if (currentVal !== remoteVal) {
+      updateData[`system.skills.${sk}.value`] = remoteVal;
+    }
+  });
+  return updateData;
 }
 
 export class SyncManager {
@@ -514,165 +588,19 @@ export class SyncManager {
    *   fila. Sem ela (carga inicial), a ficha inteira é aplicada.
    */
   async _applyRemoteDraft(actor, data, { seedFromActor = false, previous = null } = {}) {
-    const updateData = {};
     const changedOnSite = (path) =>
       !previous || !deepEqual(foundry.utils.getProperty(previous, path), foundry.utils.getProperty(data, path));
     // Antes de criar/atualizar itens: se o Ator ainda não tem PV máximo, quem
     // der PV a ele (classe nova ou reparada) também o deixa com a vida cheia.
     const hadNoMaxHp = actorHasNoMaxHp(actor);
-    const remoteMaxHp = foundry.utils.getProperty(data, 'derivedStats.maxHp');
-    const siteHasNoHp = typeof remoteMaxHp === 'number' && remoteMaxHp <= 0;
-
-    // 1. Processamento dinâmico de todos os atributos mapeados
-    for (const [foundryPath, firebasePath] of (seedFromActor ? [] : Object.entries(ATTR_MAP))) {
-      if (foundryPath.startsWith('system.abilities')) continue;
-      if (ONE_WAY_FOUNDRY_TO_SITE.has(foundryPath)) continue;
-      // Ficha sem PV máximo (0 herdado de Ator sem classe): o hp.value dela
-      // não é um PV real e não pode zerar o Ator ao reconectar (FDD-90).
-      if (siteHasNoHp && foundryPath.startsWith('system.attributes.hp.')) continue;
-      if (!changedOnSite(firebasePath)) continue;
-      const remoteValue = foundry.utils.getProperty(data, firebasePath);
-      if (NON_BLANK_FOUNDRY_PATHS.has(foundryPath) && (typeof remoteValue !== 'string' || !remoteValue.trim())) continue;
-      const localValue = foundry.utils.getProperty(actor, foundryPath);
-      if (remoteValue !== undefined && remoteValue !== null && remoteValue !== localValue) {
-        updateData[foundryPath] = remoteValue;
-      }
-    }
-
-    // 2. Processamento Específico: Atributos com Bônus Racial
-    (seedFromActor ? [] : ABILITY_KEYS).forEach(({ foundry: ab, firebase: fbKey }) => {
-      if (!changedOnSite(`attributes.scores.${fbKey}`) && !changedOnSite(`attributes.originBonuses.${fbKey}`)) return;
-      const currentVal = actor.system.abilities?.[ab]?.value || 0;
-      const baseScore = foundry.utils.getProperty(data, `attributes.scores.${fbKey}`) || 10;
-      const racialBonus = foundry.utils.getProperty(data, `attributes.originBonuses.${fbKey}`) || 0;
-
-      const remoteVal = baseScore + racialBonus;
-      if (currentVal !== remoteVal) {
-        updateData[`system.abilities.${ab}.value`] = remoteVal;
-      }
-    });
-
-    // 2b. Proficiência de resistência (0/1 no Foundry, booleano no site)
-    (seedFromActor ? [] : ABILITY_KEYS).forEach(({ foundry: ab, firebase: fbKey }) => {
-      if (!changedOnSite(`proficiencies.savingThrows.${fbKey}`)) return;
-      const remoteProficient = foundry.utils.getProperty(data, `proficiencies.savingThrows.${fbKey}`);
-      if (remoteProficient === undefined) return;
-      const remoteVal = remoteProficient ? 1 : 0;
-      const currentVal = actor.system.abilities?.[ab]?.proficient ?? 0;
-      if (currentVal !== remoteVal) {
-        updateData[`system.abilities.${ab}.proficient`] = remoteVal;
-      }
-    });
-
-    // 2c. Proficiência de perícia (0/0.5/1/2 no Foundry <-> false/'half'/true/'expertise' no site, FDD-10)
-    (seedFromActor ? [] : SKILL_KEY_MAP).forEach(({ foundry: sk, id }) => {
-      if (!changedOnSite(`proficiencies.skills.${id}`)) return;
-      const remoteLevel = foundry.utils.getProperty(data, `proficiencies.skills.${id}`);
-      if (remoteLevel === undefined) return;
-      const remoteVal = proficiencyLevelToFoundrySkillValue(remoteLevel);
-      const currentVal = actor.system.skills?.[sk]?.value ?? 0;
-      if (currentVal !== remoteVal) {
-        updateData[`system.skills.${sk}.value`] = remoteVal;
-      }
-    });
+    const updateData = collectRemoteActorUpdates(actor, data, { seedFromActor, changedOnSite });
 
     if (Object.keys(updateData).length > 0) {
       await actor.update(updateData);
     }
 
     // 3. Deep Sync Inteligente de Itens (Garantindo suporte a Magias Complexas)
-    if (data.items && Array.isArray(data.items)) {
-      // Cache de magia do dnd5e é estado do Foundry: nunca vem do site (FDD-117).
-      const remoteItems = data.items.filter((item) => !isCachedSpell(item));
-      const localItems = actor.items.contents;
-      // Com a ficha anterior (FDD-162): item que o site não mexeu não é
-      // recriado nem revertido no Ator, e só sai do Ator o item que o site
-      // apagou (estava na anterior e sumiu). Sem ela, vale a ficha inteira.
-      const previousItems = previous && Array.isArray(previous.items)
-        ? new Map(previous.items.map((item) => [item._id, item]))
-        : null;
-      const unchangedOnSite = (rItem) =>
-        previousItems !== null && previousItems.has(rItem._id) && deepEqual(previousItems.get(rItem._id), rItem);
-
-      // Dote já no Ator: _id do draft → id local. Classe não entra.
-      // "<compendiumId>.adv" (o que o site grava hoje) não é _id de dote e fica.
-      const draftFeatToLocal = draftFeatIdsToLocalIds(localItems);
-      const toCreateFeats = [];
-      const toCreateRest = [];
-      const pendingUpdates = [];
-      const toDelete = [];
-
-      for (const rItem of remoteItems) {
-        if (unchangedOnSite(rItem)) continue;
-        // Busca pelo ID original salvo nas flags, ou pelo ID direto
-        const lItem = localItems.find(i =>
-          readFlag(i, 'sourceId') === rItem._id || i.id === rItem._id
-        );
-
-        // Sanitiza e formata o item (Especialmente as Activities de magias como Marca da Presa)
-        const sanitizedRemoteItem = sanitizeActivities(foundry.utils.deepClone(rItem));
-        delete sanitizedRemoteItem.computed;
-        adoptLegacyModuleFlags(sanitizedRemoteItem);
-        // img:<hash> é referência do site: o Ator guarda sempre o caminho do Foundry.
-        if (isImageRef(sanitizedRemoteItem.img)) {
-          const known = this.images.pathOf(sanitizedRemoteItem.img);
-          if (lItem) sanitizedRemoteItem.img = lItem.img;
-          else if (known) sanitizedRemoteItem.img = known;
-          else delete sanitizedRemoteItem.img;
-        }
-
-        if (!lItem) {
-          // Criação de novo item vindo do backend
-          const newItem = sanitizedRemoteItem;
-          foundry.utils.setProperty(newItem, `flags.${MODULE_ID}.sourceId`, rItem._id);
-          delete newItem._id; // O Foundry DEVE gerar o _id local
-          if (newItem.type === 'feat') toCreateFeats.push(newItem);
-          else toCreateRest.push(newItem);
-        } else {
-          pendingUpdates.push({ sanitizedRemoteItem, lItem, remoteId: rItem._id });
-        }
-      }
-
-      // Só apaga o que o sync criou a partir do draft (tem sourceId).
-      // Itens nativos do Foundry (classe, raça, Fúria...) não têm essa
-      // flag — se o site ainda não os conhece, não podem sumir do Ator.
-      for (const lItem of localItems) {
-        if (isCachedSpell(lItem)) continue; // cache do dnd5e fica como está (FDD-117)
-        const sourceId = readFlag(lItem, 'sourceId');
-        if (!sourceId) continue;
-        const existsRemote = remoteItems.some(i => i._id === sourceId);
-        const deletedOnSite = previousItems === null || previousItems.has(sourceId);
-        if (!existsRemote && deletedOnSite) {
-          toDelete.push(lItem.id);
-        }
-      }
-
-      // Dote que este passe apaga não pode emprestar o id local pra uma magia.
-      forgetDeletedFeatIds(draftFeatToLocal, toDelete);
-      if (toDelete.length > 0) await actor.deleteEmbeddedDocuments("Item", toDelete);
-
-      // Duas fases (FDD-140): o dote precisa existir antes da magia, porque
-      // advancementOrigin novo é "<_id do dote no draft>.<advId>" e o dnd5e
-      // exige o id local. Origem desconhecida não é reescrita.
-      for (const item of toCreateFeats) rewriteItemAdvancementOrigin(item, draftFeatToLocal);
-      if (toCreateFeats.length > 0) {
-        const createdFeats = await actor.createEmbeddedDocuments("Item", toCreateFeats);
-        rememberCreatedFeats(createdFeats, draftFeatToLocal);
-      }
-      for (const item of toCreateRest) rewriteItemAdvancementOrigin(item, draftFeatToLocal);
-      const toUpdate = [];
-      const flagFixes = [];
-      for (const pending of pendingUpdates) {
-        rewriteItemAdvancementOrigin(pending.sanitizedRemoteItem, draftFeatToLocal);
-        const prepared = preparedItemUpdate(pending.lItem, pending.sanitizedRemoteItem, pending.remoteId);
-        if (!prepared) continue;
-        if (prepared.content) toUpdate.push(prepared.content);
-        if (prepared.flagFix) flagFixes.push({ _id: pending.lItem.id, ...prepared.flagFix });
-      }
-      if (toCreateRest.length > 0) await actor.createEmbeddedDocuments("Item", toCreateRest);
-      if (toUpdate.length > 0) await actor.updateEmbeddedDocuments("Item", toUpdate);
-      if (flagFixes.length > 0) await actor.updateEmbeddedDocuments("Item", flagFixes);
-    }
+    if (Array.isArray(data.items)) await this._applyRemoteItems(actor, data.items, previous);
 
     // 3b. Classe sem avanço de PV (Ator criado por versão antiga do builder):
     // sem isso hp.max fica 0 e o personagem aparece caído.
@@ -694,6 +622,116 @@ export class SyncManager {
     if (data.equipment && changedOnSite('equipment')) {
       await this._applyEquipmentFromCompendium(actor, data.equipment);
     }
+  }
+
+  // Passo 3: cria, atualiza e apaga no Ator os itens da ficha do site. Com
+  // `previous` (FDD-162), só o que o site mexeu desde a ficha anterior.
+  async _applyRemoteItems(actor, items, previous) {
+    // Cache de magia do dnd5e é estado do Foundry: nunca vem do site (FDD-117).
+    const remoteItems = items.filter((item) => !isCachedSpell(item));
+    const localItems = actor.items.contents;
+    // Com a ficha anterior (FDD-162): item que o site não mexeu não é
+    // recriado nem revertido no Ator, e só sai do Ator o item que o site
+    // apagou (estava na anterior e sumiu). Sem ela, vale a ficha inteira.
+    const previousItems = previous && Array.isArray(previous.items)
+      ? new Map(previous.items.map((item) => [item._id, item]))
+      : null;
+    const unchangedOnSite = (rItem) =>
+      previousItems !== null && previousItems.has(rItem._id) && deepEqual(previousItems.get(rItem._id), rItem);
+
+    // Dote já no Ator: _id do draft → id local. Classe não entra.
+    // "<compendiumId>.adv" (o que o site grava hoje) não é _id de dote e fica.
+    const draftFeatToLocal = draftFeatIdsToLocalIds(localItems);
+    const toCreateFeats = [];
+    const toCreateRest = [];
+    const pendingUpdates = [];
+    const toDelete = [];
+
+    // Índices por sourceId e por id local: evita varrer os itens do Ator a cada
+    // item do site. Vale o primeiro item do Ator que casa por qualquer um dos dois.
+    const localBySourceId = new Map();
+    const localById = new Map();
+    localItems.forEach((item, index) => {
+      const sourceId = readFlag(item, 'sourceId');
+      if (sourceId && !localBySourceId.has(sourceId)) localBySourceId.set(sourceId, index);
+      if (!localById.has(item.id)) localById.set(item.id, index);
+    });
+    const findLocalItem = (remoteId) => {
+      const bySource = localBySourceId.get(remoteId);
+      const byId = localById.get(remoteId);
+      if (bySource === undefined && byId === undefined) return undefined;
+      return localItems[Math.min(bySource ?? Infinity, byId ?? Infinity)];
+    };
+    const remoteIds = new Set(remoteItems.map((item) => item._id));
+
+    for (const rItem of remoteItems) {
+      if (unchangedOnSite(rItem)) continue;
+      // Busca pelo ID original salvo nas flags, ou pelo ID direto
+      const lItem = findLocalItem(rItem._id);
+
+      // Sanitiza e formata o item (Especialmente as Activities de magias como Marca da Presa)
+      const sanitizedRemoteItem = sanitizeActivities(foundry.utils.deepClone(rItem));
+      delete sanitizedRemoteItem.computed;
+      adoptLegacyModuleFlags(sanitizedRemoteItem);
+      // img:<hash> é referência do site: o Ator guarda sempre o caminho do Foundry.
+      if (isImageRef(sanitizedRemoteItem.img)) {
+        const known = this.images.pathOf(sanitizedRemoteItem.img);
+        if (lItem) sanitizedRemoteItem.img = lItem.img;
+        else if (known) sanitizedRemoteItem.img = known;
+        else delete sanitizedRemoteItem.img;
+      }
+
+      if (!lItem) {
+        // Criação de novo item vindo do backend
+        const newItem = sanitizedRemoteItem;
+        foundry.utils.setProperty(newItem, `flags.${MODULE_ID}.sourceId`, rItem._id);
+        delete newItem._id; // O Foundry DEVE gerar o _id local
+        if (newItem.type === 'feat') toCreateFeats.push(newItem);
+        else toCreateRest.push(newItem);
+      } else {
+        pendingUpdates.push({ sanitizedRemoteItem, lItem, remoteId: rItem._id });
+      }
+    }
+
+    // Só apaga o que o sync criou a partir do draft (tem sourceId).
+    // Itens nativos do Foundry (classe, raça, Fúria...) não têm essa
+    // flag — se o site ainda não os conhece, não podem sumir do Ator.
+    for (const lItem of localItems) {
+      if (isCachedSpell(lItem)) continue; // cache do dnd5e fica como está (FDD-117)
+      const sourceId = readFlag(lItem, 'sourceId');
+      if (!sourceId) continue;
+      const existsRemote = remoteIds.has(sourceId);
+      const deletedOnSite = previousItems === null || previousItems.has(sourceId);
+      if (!existsRemote && deletedOnSite) {
+        toDelete.push(lItem.id);
+      }
+    }
+
+    // Dote que este passe apaga não pode emprestar o id local pra uma magia.
+    forgetDeletedFeatIds(draftFeatToLocal, toDelete);
+    if (toDelete.length > 0) await actor.deleteEmbeddedDocuments("Item", toDelete);
+
+    // Duas fases (FDD-140): o dote precisa existir antes da magia, porque
+    // advancementOrigin novo é "<_id do dote no draft>.<advId>" e o dnd5e
+    // exige o id local. Origem desconhecida não é reescrita.
+    for (const item of toCreateFeats) rewriteItemAdvancementOrigin(item, draftFeatToLocal);
+    if (toCreateFeats.length > 0) {
+      const createdFeats = await actor.createEmbeddedDocuments("Item", toCreateFeats);
+      rememberCreatedFeats(createdFeats, draftFeatToLocal);
+    }
+    for (const item of toCreateRest) rewriteItemAdvancementOrigin(item, draftFeatToLocal);
+    const toUpdate = [];
+    const flagFixes = [];
+    for (const pending of pendingUpdates) {
+      rewriteItemAdvancementOrigin(pending.sanitizedRemoteItem, draftFeatToLocal);
+      const prepared = preparedItemUpdate(pending.lItem, pending.sanitizedRemoteItem, pending.remoteId);
+      if (!prepared) continue;
+      if (prepared.content) toUpdate.push(prepared.content);
+      if (prepared.flagFix) flagFixes.push({ _id: pending.lItem.id, ...prepared.flagFix });
+    }
+    if (toCreateRest.length > 0) await actor.createEmbeddedDocuments("Item", toCreateRest);
+    if (toUpdate.length > 0) await actor.updateEmbeddedDocuments("Item", toUpdate);
+    if (flagFixes.length > 0) await actor.updateEmbeddedDocuments("Item", flagFixes);
   }
 
   async _applyEquipmentFromCompendium(actor, equipment) {

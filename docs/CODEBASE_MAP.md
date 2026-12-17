@@ -50,7 +50,7 @@ src/
 ├── image-store.js, portrait.js          imagens por hash (FDD-71)
 ├── compendium-sync.js, compendium-sync-dialog.js    compêndio da mesa
 ├── legacy-migration.js, module-id.js    migração do id antigo runarcana-sync
-├── cached-spell.js, backend-url.js, sync-utils.js (sem uso)
+├── cached-spell.js, backend-url.js
 module.json (raiz)        manifesto publicado; src/module.json é resíduo
 vite.config.js            build lib ES -> dist/module.js
 ```
@@ -114,7 +114,7 @@ Todos os comandos só rodam no **GM ativo** (`game.users.activeGM`), para um ún
 
 1. **Debounce global.** `debounce` em `sync-manager.js:33` guarda um único `timeout` para todos os atores: duas fichas editadas dentro de 1 s se cancelam e só a última envia. Confirmado no código.
 2. **Docs desatualizadas.** README e AGENTS.md dizem que `actor.name` não sincroniza; o `ATTR_MAP` tem `name` bidirecional. O README também fala em PUT, mas o fluxo real é PATCH com fallback.
-3. **Código morto.** `src/sync-utils.js` (`mergeActivities`, `compareItems`...) não é importado por nenhum arquivo. O `DATA_CONTRACT_ACTIVITIES.md` descreve preservação de activities que o código atual não implementa visivelmente (existe `sanitizeActivities`).
+3. **`DATA_CONTRACT_ACTIVITIES.md`** (em `docs/`) descreve preservação de activities que o código atual cobre só em parte (`sanitizeActivities`). O `sync-utils.js` morto foi removido.
 4. **PATCH vira PUT em silêncio** quando o overlay escreve campo fora da allowlist de `draft-diff.js`. Ao criar campo novo, atualizar a allowlist junto com `arthinfo-fichas-api/src/draft-patch.js`.
 5. **`src/module.json` é resíduo** (1.0.0, compat 11/12, `main`); não entra no build.
 6. **Cache de magia do dnd5e** (`flags.dnd5e.cachedFor`) é excluído nos dois sentidos (FDD-117).
@@ -125,7 +125,6 @@ Todos os comandos só rodam no **GM ativo** (`game.users.activeGM`), para um ún
 ## Lacunas de teste (aparentes, não medidas por cobertura)
 
 - `index.js` e todos os hooks não têm teste.
-- `sync-utils.js` sem spec (e sem uso).
 - Anti-eco (`sourceClientId`) e `activeSyncs`, debounce e `handleActorUpdate`/`handleItemUpdate` sem teste.
 - `_applyRemoteDraft` completo (create/update/delete de item, perícias e atributos site → Foundry, `seedFromActor`) só é exercitado de lado.
 - `rest` e `spell-slot` não são testados no nível do manager.

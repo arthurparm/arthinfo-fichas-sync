@@ -1162,6 +1162,21 @@ describe('SyncManager.startListening — ficha apagada no site (FDD-155)', () =>
 });
 
 describe('debounceByActor (FDD-75)', () => {
+  it('edição contínua não adia o envio além do maxWait', () => {
+    vi.useFakeTimers();
+    try {
+      const fn = vi.fn();
+      const debounced = debounceByActor(fn, 1000, 3000);
+      for (let i = 0; i < 6; i += 1) {
+        debounced({ id: 'a1' }, 'd1');
+        vi.advanceTimersByTime(800);
+      }
+      expect(fn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('edição de um Ator não cancela a de outro dentro da janela', () => {
     vi.useFakeTimers();
     try {

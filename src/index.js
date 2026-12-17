@@ -224,6 +224,11 @@ Hooks.once('ready', async () => {
   // antes de ler as configurações e de o sync começar a ouvir os Atores.
   await runLegacyMigration(game);
 
+  // Jogadores não usam o módulo (README): a chave da mesa é do mestre. Setting
+  // de mundo é legível por qualquer cliente, então ao menos não a lemos nem
+  // abrimos streams/escrevemos fichas com ela fora do GM.
+  if (!game.user.isGM) return;
+
   const mesaKey = getStringSetting('mesaKey');
 
   if (!mesaKey) {
