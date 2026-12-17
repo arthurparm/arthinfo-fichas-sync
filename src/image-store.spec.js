@@ -18,6 +18,24 @@ function makeStore(apiOverrides = {}) {
 }
 
 describe('ImageStore (FDD-71)', () => {
+  it('codifica até 4 imagens ao mesmo tempo e mantém a ordem do envio', async () => {
+    let running = 0;
+    let peak = 0;
+    const encode = vi.fn(async (path) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return dataUrl(path);
+    });
+    const api = { missingImages: vi.fn(async (hashes) => hashes), uploadImages: vi.fn(async () => ({})) };
+    const store = new ImageStore(api, { encode, now: () => 1_000_000 });
+    const paths = Array.from({ length: 10 }, (_, i) => `icons/${i}.webp`);
+    await store.ensure(paths);
+    expect(peak).toBe(4);
+    expect(api.missingImages.mock.calls[0][0]).toEqual(paths.map(hashOf));
+  });
+
   it('reconhece só referência img:<sha256>', () => {
     expect(isImageRef(imageRef('a'.repeat(64)))).toBe(true);
     expect(isImageRef('img:abc')).toBe(false);
