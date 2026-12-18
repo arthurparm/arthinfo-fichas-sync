@@ -41,6 +41,25 @@ function dataUrlToBytes(dataUrl) {
   return bytes;
 }
 
+// Codificar uma imagem é carregar + canvas + hash: em série, uma ficha com muitos
+// itens atrasava o primeiro save. Poucas ao mesmo tempo, para não abrir
+// dezenas de downloads de uma vez no Foundry. A ordem do resultado é a da entrada.
+const ENCODE_CONCURRENCY = 4;
+
+async function mapWithLimit(items, limit, mapper) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await mapper(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 function chunk(array, size) {
   const out = [];
   for (let i = 0; i < array.length; i += size) out.push(array.slice(i, i + size));
@@ -104,23 +123,24 @@ export class ImageStore {
     );
     if (todo.length === 0) return;
 
-    const prepared = [];
-    for (const path of todo) {
+    const results = await mapWithLimit(todo, ENCODE_CONCURRENCY, async (path) => {
       try {
         const side = portraits.has(path) ? PORTRAIT_MAX_SIDE : ICON_MAX_SIDE;
         const dataUrl = await this.encode(path, { maxSide: side });
         if (!dataUrl) throw new Error('sem imagem utilizável');
         const bytes = dataUrlToBytes(dataUrl);
-        prepared.push({
+        return {
           path,
           mime: 'image/webp',
           data: dataUrl.slice(dataUrl.indexOf(',') + 1),
           hash: await sha256Hex(bytes),
-        });
+        };
       } catch {
         this.failedAt.set(path, this.now());
+        return null;
       }
-    }
+    });
+    const prepared = results.filter(Boolean);
     if (prepared.length === 0) return;
 
     try {
