@@ -18,6 +18,27 @@ function apiError(message, status) {
 const REQUEST_TIMEOUT_MS = 20_000;
 const BATCH_TIMEOUT_MS = 60_000;
 const READ_RETRIES = 1;
+// Comandos do site que chegam como evento SSE nomeado, não como atualização de ficha.
+const NAMED_STREAM_EVENTS = ['roll', 'item-equip', 'item-cast', 'rest', 'spell-slot'];
+
+// Erro de uma escrita de ficha (PUT/PATCH): 409 leva a ficha atual do servidor
+// em `current`; quando a API manda, `code` separa "ficha apagada" de "API antiga".
+async function draftWriteError(res) {
+  let parsed = null;
+  try {
+    parsed = await res.json();
+  } catch {
+    // Corpo vazio ou não-JSON: segue só com o status.
+  }
+  if (res.status === 409) {
+    const error = apiError(parsed?.error || 'Ficha foi modificada por outra origem desde a última leitura.', 409);
+    error.current = parsed?.current ?? null;
+    return error;
+  }
+  const error = apiError(parsed?.error || `Falha ao salvar a ficha (HTTP ${res.status}).`, res.status);
+  if (parsed?.code) error.code = parsed.code;
+  return error;
+}
 
 export class ArthinfoApiClient {
   constructor({ mesaKey, baseUrl } = {}) {
@@ -76,7 +97,7 @@ export class ArthinfoApiClient {
     }, { retries: READ_RETRIES });
     if (res.status === 404) return null;
     if (!res.ok) {
-      throw new Error(`Falha ao buscar a ficha (HTTP ${res.status}).`);
+      throw apiError(`Falha ao buscar a ficha (HTTP ${res.status}).`, res.status);
     }
     return res.json();
   }
@@ -152,7 +173,7 @@ export class ArthinfoApiClient {
       body: JSON.stringify({ items }),
     }, { timeoutMs: BATCH_TIMEOUT_MS });
     if (!res.ok) {
-      throw new Error(`Falha ao sincronizar itens de compêndio (HTTP ${res.status}).`);
+      throw apiError(`Falha ao sincronizar itens de compêndio (HTTP ${res.status}).`, res.status);
     }
     return res.json();
   }
@@ -226,21 +247,8 @@ export class ArthinfoApiClient {
       }),
       body: JSON.stringify(body),
     });
-    if (res.status === 409) {
-      let parsed;
-      try {
-        parsed = await res.json();
-      } catch {
-        parsed = null;
-      }
-      const error = apiError(parsed?.error || 'Ficha foi modificada por outra origem desde a última leitura.', 409);
-      error.current = parsed?.current ?? null;
-      throw error;
-    }
-    if (!res.ok) {
-      throw apiError(`Falha ao salvar a ficha (HTTP ${res.status}).`, res.status);
-    }
-    return res.json();
+    if (res.ok) return res.json();
+    throw await draftWriteError(res);
   }
 
   /**
@@ -260,21 +268,7 @@ export class ArthinfoApiClient {
       body: JSON.stringify(patch),
     });
     if (res.ok) return res.json();
-
-    let parsed;
-    try {
-      parsed = await res.json();
-    } catch {
-      parsed = null;
-    }
-    if (res.status === 409) {
-      const error = apiError(parsed?.error || 'Ficha foi modificada por outra origem desde a última leitura.', 409);
-      error.current = parsed?.current ?? null;
-      throw error;
-    }
-    const error = apiError(parsed?.error || `Falha ao salvar a ficha (HTTP ${res.status}).`, res.status);
-    if (parsed?.code) error.code = parsed.code;
-    throw error;
+    throw await draftWriteError(res);
   }
 
   /**
@@ -350,42 +344,15 @@ export class ArthinfoApiClient {
           console.error('Arthinfo Fichas | Erro ao processar evento do stream:', err);
         }
       };
-      // event: roll é evento SSE nomeado — onmessage só recebe o default
-      // (atualização de ficha). Sem este listener a rolagem da ficha nunca
-      // chega no chat do Foundry.
-      source.addEventListener('roll', (event) => {
-        try {
-          onMessage(JSON.parse(event.data));
-        } catch (err) {
-          console.error('Arthinfo Fichas | Erro ao processar rolagem do stream:', err);
-        }
-      });
-      // event: item-equip é outro evento SSE nomeado, mesmo motivo do 'roll'
-      // acima — equipar/desequipar pelo site não é uma atualização de ficha
-      // (onmessage padrão), é um comando pro Foundry aplicar no Ator.
-      source.addEventListener('item-equip', (event) => {
-        try {
-          onMessage(JSON.parse(event.data));
-        } catch (err) {
-          console.error('Arthinfo Fichas | Erro ao processar comando de equipar item do stream:', err);
-        }
-      });
-      // event: item-cast — mesmo motivo do item-equip acima: comando de
-      // conjurar magia, não atualização de ficha.
-      source.addEventListener('item-cast', (event) => {
-        try {
-          onMessage(JSON.parse(event.data));
-        } catch (err) {
-          console.error('Arthinfo Fichas | Erro ao processar comando de conjurar magia do stream:', err);
-        }
-      });
-      // event: rest / spell-slot — comandos do site (descanso, ajuste de slot).
-      for (const eventName of ['rest', 'spell-slot']) {
+      // Eventos SSE nomeados (roll, item-equip, item-cast, rest, spell-slot) não
+      // chegam no onmessage, que só recebe o evento padrão (atualização de
+      // ficha). Sem o listener, o comando do site nunca chega no Foundry.
+      for (const eventName of NAMED_STREAM_EVENTS) {
         source.addEventListener(eventName, (event) => {
           try {
             onMessage(JSON.parse(event.data));
           } catch (err) {
-            console.error(`Arthinfo Fichas | Erro ao processar comando ${eventName} do stream:`, err);
+            console.error(`Arthinfo Fichas | Erro ao processar o evento ${eventName} do stream:`, err);
           }
         });
       }

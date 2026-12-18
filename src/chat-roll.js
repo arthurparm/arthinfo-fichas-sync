@@ -15,6 +15,15 @@ const KIND_LABEL = {
   heal: 'Cura',
 };
 
+// O flavor e o content do ChatMessage são renderizados como HTML, e o label da
+// rolagem vem da ficha (editável pelo jogador no site): sem escape, um nome de
+// item com <img onerror=...> executaria no chat do mestre.
+export function escapeChatHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
+  ));
+}
+
 export function flavorFor(roll) {
   const kind = KIND_LABEL[roll?.kind] ?? 'Rolagem';
   const label = typeof roll?.label === 'string' ? roll.label.trim() : '';
@@ -91,11 +100,11 @@ export async function postSiteRollToChat(actor, roll) {
   if (game.user?.id !== game.users?.activeGM?.id) return;
   if (alreadyPosted(roll.id)) return;
 
-  const flavor = flavorFor(roll);
+  const flavor = escapeChatHtml(flavorFor(roll));
   const flags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind } };
   const speaker = typeof ChatMessage.getSpeaker === 'function' ? ChatMessage.getSpeaker({ actor }) : { alias: actor.name };
 
-  const content = `<div class="dice-roll"><div class="dice-result"><h4 class="dice-total">${roll.total}</h4><div class="dice-formula">${formulaFor(roll)}</div></div></div>`;
+  const content = `<div class="dice-roll"><div class="dice-result"><h4 class="dice-total">${escapeChatHtml(Number(roll.total) || 0)}</h4><div class="dice-formula">${escapeChatHtml(formulaFor(roll))}</div></div></div>`;
 
   try {
     let foundryRoll = null;

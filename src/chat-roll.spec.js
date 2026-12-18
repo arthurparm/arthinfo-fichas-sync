@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { facesFrom, flavorFor, formulaFor, postSiteRollToChat } from './chat-roll.js';
+import { escapeChatHtml, facesFrom, flavorFor, formulaFor, postSiteRollToChat } from './chat-roll.js';
 
 describe('flavorFor / formulaFor / facesFrom', () => {
   it('monta o flavor de dano com o nome da magia', () => {
@@ -116,5 +116,32 @@ describe('postSiteRollToChat', () => {
         content: expect.stringContaining('17'),
       }),
     );
+  });
+
+  it('escapa HTML do label e do total antes de ir pro chat', async () => {
+    await postSiteRollToChat(
+      { name: 'Karon' },
+      {
+        id: 'roll-xss',
+        kind: 'attack',
+        label: '<img src=x onerror=alert(1)>',
+        diceCount: 1,
+        dieSize: 20,
+        modifier: 0,
+        total: '<script>x</script>',
+      },
+    );
+
+    const args = ChatMessage.create.mock.calls[0][0];
+    expect(args.flavor).not.toContain('<');
+    expect(args.flavor).toContain('&lt;img');
+    expect(args.content).not.toContain('<script>');
+    expect(args.content).toContain('<h4 class="dice-total">0</h4>');
+  });
+});
+
+describe('escapeChatHtml', () => {
+  it('escapa os cinco caracteres perigosos', () => {
+    expect(escapeChatHtml(`<a href="x">'&'</a>`)).toBe('&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;');
   });
 });

@@ -3,3 +3,4 @@ packs/
 SISTEMA -  NÃO ALTERAR/
 module.zip
 dist/
+.DS_Store
