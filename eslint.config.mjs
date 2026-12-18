@@ -43,7 +43,7 @@ export default [
   },
   {
     // Testes e scripts rodam no Node (global, Buffer...), não dentro do VTT.
-    files: ['**/*.spec.js', 'vite.config.js', 'scripts/**'],
+    files: ['**/*.spec.js', '**/*.test-support.js', 'vite.config.js', 'scripts/**'],
     languageOptions: { globals: { ...globals.browser, ...globals.node, ...foundryGlobals } },
   },
   {
