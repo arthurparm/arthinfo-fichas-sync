@@ -11,7 +11,7 @@ import {
 } from './draft-link.js';
 import { SyncManager } from './sync-manager.js';
 import { runLegacyMigration } from './legacy-migration.js';
-import { isCachedSpell } from './cached-spell.js';
+import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
 import { MODULE_ID, clearFlag, readFlag } from './module-id.js';
 import { BACKEND_URL } from './backend-url.js';
 import { getStatusPanelClass } from './status-panel.js';

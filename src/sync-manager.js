@@ -12,29 +12,30 @@ import {
   readItemComputedCombat,
   foundrySkillValueToProficiencyLevel,
   proficiencyLevelToFoundrySkillValue,
-} from './data-mapper.js';
+} from './systems/dnd5e/data-mapper.js';
+import { DND_PATCH_PATHS } from './systems/dnd5e/patch-paths.js';
 import { UNSUPPORTED, applyPatchLocally, buildPatch, deepEqual } from './draft-diff.js';
 import { findItemsByCatalogKeys, compendiumImg } from './compendium-sync.js';
 import { postSiteRollToChat } from './chat-roll.js';
-import { consumeSiteHitDieRoll } from './consume-hit-die.js';
+import { consumeSiteHitDieRoll } from './systems/dnd5e/consume-hit-die.js';
 import { getDraftIdsLinkedToOtherActors } from './draft-selector.js';
-import { applyItemEquip } from './apply-item-equip.js';
-import { applyItemCast } from './apply-item-cast.js';
-import { applyRest } from './apply-rest.js';
-import { applySpellSlot } from './apply-spell-slot.js';
-import { isCachedSpell } from './cached-spell.js';
+import { applyItemEquip } from './systems/dnd5e/apply-item-equip.js';
+import { applyItemCast } from './systems/dnd5e/apply-item-cast.js';
+import { applyRest } from './systems/dnd5e/apply-rest.js';
+import { applySpellSlot } from './systems/dnd5e/apply-spell-slot.js';
+import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
 import {
   draftFeatIdsToLocalIds,
   forgetDeletedFeatIds,
   localFeatIdsToDraftIds,
   rememberCreatedFeats,
   rewriteItemAdvancementOrigin,
-} from './origin-link.js';
+} from './systems/dnd5e/origin-link.js';
 import { LEGACY_MODULE_ID, MODULE_ID, adoptLegacyModuleFlags, legacyModuleFlagDeletions, readFlag } from './module-id.js';
 import { clearFirstSyncPending, shouldSeedDraftFromActor } from './first-link.js';
 import { encodePortrait } from './portrait.js';
 import { ImageStore, isImageRef } from './image-store.js';
-import { actorHasNoMaxHp, repairClassHitPoints, startAtFullHitPoints } from './class-hit-points.js';
+import { actorHasNoMaxHp, repairClassHitPoints, startAtFullHitPoints } from './systems/dnd5e/class-hit-points.js';
 import { SyncStatusTracker } from './sync-status.js';
 import { draftBlockReason } from './game-system.js';
 
@@ -574,7 +575,7 @@ export class SyncManager {
     if (!applied) return null;
     const target = foundry.utils.deepClone(applied);
     overlay(actor, target);
-    return { patch: buildPatch(applied, target), target, applied };
+    return { patch: buildPatch(applied, target, DND_PATCH_PATHS), target, applied };
   }
 
   // O que este cliente acabou de gravar já está no Ator: entra em
@@ -964,7 +965,7 @@ export class SyncManager {
   async _persistDraft(draftId, before, next) {
     if (this.patchSupported === false) return this.apiClient.saveDraft(draftId, next);
 
-    const patch = buildPatch(before, next);
+    const patch = buildPatch(before, next, DND_PATCH_PATHS);
     if (patch === null) return null;
     if (patch === UNSUPPORTED) return this.apiClient.saveDraft(draftId, next);
 

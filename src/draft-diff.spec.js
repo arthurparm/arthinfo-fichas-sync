@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { UNSUPPORTED, applyPatchLocally, buildPatch, deepEqual } from './draft-diff.js';
+import { UNSUPPORTED, applyPatchLocally, buildPatch as buildPatchWith, deepEqual } from './draft-diff.js';
+import { DND_PATCH_PATHS } from './systems/dnd5e/patch-paths.js';
+
+const buildPatch = (before, after) => buildPatchWith(before, after, DND_PATCH_PATHS);
 
 const base = () => ({
   id: 'd1',

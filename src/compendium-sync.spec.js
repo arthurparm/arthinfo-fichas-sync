@@ -97,7 +97,7 @@ describe('spellClassesOf — listas de classe do dnd5e (FDD-127)', () => {
   });
 
   it('devolve só as listas de classe, em minúsculas, ordenadas e sem repetir', async () => {
-    const { spellClassesOf } = await import('./compendium-sync.js');
+    const { spellClassesOf } = await import('./systems/dnd5e/spell-classes.js');
     vi.stubGlobal('dnd5e', registry({
       'Compendium.livro.magias.Item.a': new Set([
         list('class', 'Wizard'), list('class', 'cleric'), list('subclass', 'lifeDomain'), list('class', 'wizard'),
@@ -107,7 +107,7 @@ describe('spellClassesOf — listas de classe do dnd5e (FDD-127)', () => {
   });
 
   it('sem informação não inventa: undefined pra não-magia, magia fora de lista e registro ausente', async () => {
-    const { spellClassesOf } = await import('./compendium-sync.js');
+    const { spellClassesOf } = await import('./systems/dnd5e/spell-classes.js');
     vi.stubGlobal('dnd5e', registry({}));
     expect(spellClassesOf({ type: 'weapon', uuid: 'x' })).toBeUndefined();
     expect(spellClassesOf({ type: 'spell', uuid: 'Compendium.a.b.Item.c' })).toBeUndefined();

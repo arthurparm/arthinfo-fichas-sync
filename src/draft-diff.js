@@ -1,51 +1,10 @@
 // Calcula o PATCH (FDD-78) entre a última ficha conhecida do servidor e a ficha
-// com o overlay do Ator aplicado. Só descreve caminhos que a API aceita (a
-// allowlist de arthinfo-fichas-api/src/draft-patch.js); qualquer diferença fora
+// com o overlay do Ator aplicado. Os caminhos vêm do sistema da ficha. Só descreve caminhos que a API aceita (a
+// allowlist de arthinfo-fichas-api/src/systems/dnd5e/patch-rules.js); qualquer diferença fora
 // dela faz buildPatch devolver UNSUPPORTED, e o chamador cai pro PUT inteiro em
 // vez de perder a mudança.
 
-import { ABILITY_KEYS, SKILL_KEY_MAP } from './data-mapper.js';
-
 export const UNSUPPORTED = Symbol('unsupported');
-
-const SLOT_KEYS = [...Array.from({ length: 9 }, (_, i) => `level${i + 1}`), 'pact'];
-const RESOURCE_KEYS = ['primary', 'secondary', 'tertiary'];
-
-const SCALAR_PATHS = [
-  ...[
-    'currentHp',
-    'tempHp',
-    'maxHp',
-    'initiative',
-    'ac',
-    'deathSaveSuccesses',
-    'deathSaveFailures',
-    'exhaustion',
-  ].map((key) => `derivedStats.${key}`),
-  ...['cp', 'sp', 'ep', 'gp', 'pp'].map((key) => `currency.${key}`),
-  ...SLOT_KEYS.flatMap((slot) => [`spellSlots.${slot}.current`, `spellSlots.${slot}.max`]),
-  ...RESOURCE_KEYS.flatMap((res) => [
-    `resources.${res}.current`,
-    `resources.${res}.max`,
-    `resources.${res}.name`,
-  ]),
-  'identity.movementSpeed',
-  ...ABILITY_KEYS.map(({ firebase }) => `attributes.scores.${firebase}`),
-  ...['appearance', 'age', 'sex', 'height', 'weight', 'eyes', 'hair', 'skin'].map(
-    (key) => `identity.${key}`,
-  ),
-  ...['alignment', 'faith', 'ideal', 'bond', 'flaw', 'trait', 'backstory'].map(
-    (key) => `description.${key}`,
-  ),
-  'concept.name',
-  'concept.portraitUrl',
-  'spellcasting.ability',
-  ...ABILITY_KEYS.map(({ firebase }) => `proficiencies.savingThrows.${firebase}`),
-  ...SKILL_KEY_MAP.map(({ id }) => `proficiencies.skills.${id}`),
-];
-
-// Substituídos inteiros quando mudam (sem id estável por elemento).
-const WHOLE_PATHS = ['conditions', 'effects', 'traits', 'foundryIdentity'];
 
 function getPath(object, path) {
   return path.split('.').reduce((value, key) => (value == null ? undefined : value[key]), object);
@@ -91,15 +50,16 @@ function diffItems(before, after) {
 /**
  * @returns {{set?: object, lists?: object} | null | typeof UNSUPPORTED}
  *   null = nada mudou (não precisa chamar a API).
+ * @param paths caminhos do sistema da ficha: `scalar` um a um, `whole` trocados inteiros.
  */
-export function buildPatch(before, after) {
+export function buildPatch(before, after, paths) {
   const set = {};
-  for (const path of SCALAR_PATHS) {
+  for (const path of paths.scalar) {
     const next = getPath(after, path);
     if (next === undefined) continue; // overlay não tocou: não apaga
     if (!deepEqual(getPath(before, path), next)) set[path] = next;
   }
-  for (const path of WHOLE_PATHS) {
+  for (const path of paths.whole) {
     const next = after[path];
     if (next === undefined) continue;
     if (!deepEqual(before[path], next)) set[path] = next;

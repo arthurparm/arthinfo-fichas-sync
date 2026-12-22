@@ -1,4 +1,4 @@
-import { readFlag } from './module-id.js';
+import { readFlag } from '../../module-id.js';
 // Equipar/desequipar arma pelo site (POST /api/drafts/:id/items/:itemId/equip)
 // não muda o Ator sozinho — o POST só distribui o evento (mesmo padrão de
 // rolagem, ver chat-roll.js/consume-hit-die.js). Este módulo aplica a
