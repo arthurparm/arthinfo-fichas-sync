@@ -1,5 +1,6 @@
 import { MODULE_ID, readFlag } from './module-id.js';
 import { markFirstSyncPending } from './first-link.js';
+import { draftBlockReason, draftGameSystem, gameSystemLabel } from './game-system.js';
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -67,10 +68,11 @@ export class DraftSelectorDialog {
       } else {
         drafts.forEach(d => {
           const taken = linkedElsewhere.has(d.id);
-          const label = taken
-            ? `${formatDraftOptionLabel(d)} (vinculado a outro Ator)`
-            : formatDraftOptionLabel(d);
-          html += `<option value="${escapeHtml(d.id)}" ${taken ? 'disabled' : ''}>${escapeHtml(label)}</option>`;
+          const otherSystem = Boolean(draftBlockReason(d));
+          let label = formatDraftOptionLabel(d);
+          if (otherSystem) label += ` (ficha de ${gameSystemLabel(draftGameSystem(d))})`;
+          else if (taken) label += ' (vinculado a outro Ator)';
+          html += `<option value="${escapeHtml(d.id)}" ${taken || otherSystem ? 'disabled' : ''}>${escapeHtml(label)}</option>`;
         });
       }
       html += `</select></div></form>`;
