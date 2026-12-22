@@ -75,13 +75,56 @@ describe('startPresenceHeartbeat', () => {
     expect(clearInterval).not.toHaveBeenCalled();
   });
 
-  it('404 (API sem a rota) para o heartbeat', async () => {
+  // post que recusa enquanto `status` estiver definido.
+  function refusingPost(status) {
+    const api = { status };
     const post = vi.fn(async () => {
-      throw Object.assign(new Error('x'), { status: 404 });
+      if (api.status) throw Object.assign(new Error('x'), { status: api.status });
+      return {};
     });
-    const { clearInterval, tick } = setup({ post });
-    await vi.waitFor(() => expect(clearInterval).toHaveBeenCalledWith(7));
-    tick().fn();
-    expect(post).toHaveBeenCalledTimes(1);
+    return { api, post };
+  }
+
+  // Roda N intervalos e devolve em quais deles saiu um sinal.
+  async function ticksWithSignal(tick, post, count) {
+    const sent = [];
+    for (let i = 1; i <= count; i += 1) {
+      const before = post.mock.calls.length;
+      tick().fn();
+      if (post.mock.calls.length > before) sent.push(i);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    return sent;
+  }
+
+  it.each([401, 403, 404])('%i passageiro: tenta de novo no intervalo seguinte e volta ao ritmo normal', async (status) => {
+    const { api, post } = refusingPost(status);
+    const { onError, tick, clearInterval } = setup({ post });
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    api.status = null;
+    expect(await ticksWithSignal(tick, post, 4)).toEqual([1, 2, 3, 4]);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(clearInterval).not.toHaveBeenCalled();
+  });
+
+  it('recusa que persiste espaça as tentativas até 5 min, sem parar, e se recupera', async () => {
+    const { api, post } = refusingPost(401);
+    const { onError, tick } = setup({ post });
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(await ticksWithSignal(tick, post, 45)).toEqual([1, 3, 7, 15, 25, 35, 45]);
+    api.status = null;
+    expect(await ticksWithSignal(tick, post, 12)).toEqual([10, 11, 12]);
+    // O recuo recomeça do zero na próxima recusa.
+    api.status = 401;
+    expect(await ticksWithSignal(tick, post, 4)).toEqual([1, 2, 4]);
+  });
+
+  it('durante o recuo, fechar a página ainda manda offline', async () => {
+    const { post } = refusingPost(404);
+    const { onError, tick, pageHide } = setup({ post });
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    await ticksWithSignal(tick, post, 2);
+    pageHide()();
+    expect(post).toHaveBeenLastCalledWith('offline', { keepalive: true });
   });
 });
