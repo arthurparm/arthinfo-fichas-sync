@@ -25,7 +25,7 @@ export function worldGameSystem() {
 /** Motivo para o módulo não sincronizar neste mundo, ou null. */
 export function worldBlockReason(world = worldGameSystem()) {
   if (SYNCABLE_SYSTEMS.has(world)) return null;
-  return `este mundo usa ${gameSystemLabel(world)}, que o módulo ainda não sincroniza. Nada foi enviado nem alterado.`;
+  return `este mundo usa ${gameSystemLabel(world)}, que o módulo ainda não sincroniza. Nenhuma ficha é lida nem enviada.`;
 }
 
 /** Motivo para esta ficha não ser ligada a um Ator deste mundo, ou null. */
