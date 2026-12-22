@@ -17,8 +17,14 @@ const values = (collection) =>
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 /** HTML do Foundry -> texto simples, com quebra de linha entre parágrafos. */
+// Trecho que o mestre escondeu na descrição (só aparece depois de revelado).
+const SECRET = /<section\b(?=[^>]*\bclass="[^"]*\bsecret\b)(?![^>]*\brevealed\b)[^>]*>[\s\S]*?<\/section>/gi;
+
+export const secretBlocks = (html) => String(html ?? '').match(SECRET) ?? [];
+
 export function plainText(html) {
   return String(html ?? '')
+    .replace(SECRET, '')
     .replace(/@\w+\[[^\]]*\](?:\{([^}]*)\})?/g, (_, label) => label ?? '')
     .replace(/\[\[(?:\/\w+\s+)?([^\]]*)\]\](?:\{([^}]*)\})?/g, (_, inner, label) => label ?? inner)
     .replace(/\s+/g, ' ')

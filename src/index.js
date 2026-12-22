@@ -9,7 +9,7 @@ import {
   shouldStripInheritedDraftId,
   stripInheritedDraftFlagSource,
 } from './draft-link.js';
-import { SyncManager } from './sync-manager.js';
+import { SyncManager, worldAdapter } from './sync-manager.js';
 import { runLegacyMigration } from './legacy-migration.js';
 import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
 import { newDaggerheartDraft } from './systems/daggerheart/new-draft.js';
@@ -18,9 +18,11 @@ import { BACKEND_URL } from './backend-url.js';
 import { getStatusPanelClass } from './status-panel.js';
 import { gameSystemLabel, worldBlockReason, worldGameSystem } from './game-system.js';
 import { startPresenceHeartbeat } from './presence-heartbeat.js';
+import { startChatFeed } from './chat-feed.js';
 
 let apiClient = null;
 let syncManager = null;
+let chatFeed = null;
 
 function getStringSetting(key) {
   const value = game.settings.get(MODULE_ID, key);
@@ -270,9 +272,27 @@ Hooks.once('ready', async () => {
     otherGmActive: () => game.users.some(user => user.isGM && user.active && user.id !== game.user.id),
   });
 
+  // Só sistema que sabe ler o próprio chat manda para a ficha.
+  const readMessage = worldAdapter()?.readMessage;
+  if (readMessage) {
+    chatFeed = startChatFeed(apiClient, {
+      read: readMessage,
+      images: syncManager.images,
+      imgOf: syncManager._imgOf,
+      isActiveGM: () => game.user?.id === game.users?.activeGM?.id,
+    });
+    chatFeed.publish();
+  }
+
   // Sem await: a pergunta não segura a API pública do módulo (macros).
   offerUnlinkMissingDrafts().catch(error => console.warn('Arthinfo Fichas | Falha ao oferecer o desvínculo:', error));
 });
+
+// Mensagem de qualquer usuário conta, então nada de `userId` aqui: quem envia é o
+// GM ativo. A troca de GM também reenvia, porque o anterior parou de mandar.
+for (const hook of ['createChatMessage', 'updateChatMessage', 'deleteChatMessage', 'userConnected']) {
+  Hooks.on(hook, () => chatFeed?.publish());
+}
 
 Hooks.on('updateActor', (actor, changes, options, userId) => {
   if (userId !== game.user.id || !syncManager) return;

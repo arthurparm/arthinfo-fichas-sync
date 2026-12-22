@@ -34,7 +34,9 @@ export async function postDaggerheartRoll(actor, roll) {
         ...(roll.note ? [`. Inclui ${roll.note}`] : []),
       ].join('')
     : '';
-  const posted = await postSiteRollToChat(actor, roll, { detail });
+  // O chat da ficha monta a rolagem por estas flags, sem ler o texto da mensagem.
+  const flags = duality ? { dice: roll.dice.slice(0, 2), label: roll.label, reaction: roll.reaction === true } : {};
+  const posted = await postSiteRollToChat(actor, roll, { detail, flags });
   // Teste de reação não gera Medo.
   if (!posted || !duality || roll.reaction) return;
   try {

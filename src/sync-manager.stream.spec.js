@@ -212,3 +212,46 @@ describe('SyncManager.startListening — ficha apagada no site (FDD-155)', () =>
     expect(ui.notifications.error).not.toHaveBeenCalled();
   });
 });
+
+describe('SyncManager.startListening — item no mundo Daggerheart (FDD-172)', () => {
+  it('comando e equipar vão para as regras do sistema, sem virar atualização de ficha', async () => {
+    global.game = {
+      system: { id: 'daggerheart' },
+      user: { id: 'gm-1' },
+      users: { activeGM: { id: 'gm-1' } },
+    };
+    const item = { id: 'i1', type: 'feature', name: 'Destemido', system: {}, update: vi.fn(), delete: vi.fn() };
+    const weapon = { id: 'w1', type: 'weapon', system: { equipped: true }, update: vi.fn() };
+    const items = [item, weapon];
+    items.get = (id) => items.find((entry) => entry.id === id);
+    const unequipBeforeEquip = vi.fn();
+    const actor = {
+      ...makeActor(),
+      name: 'Kirito',
+      items,
+      system: { constructor: { unequipBeforeEquip } },
+      getFlag: () => 'draft-1',
+    };
+    let onMessage;
+    const manager = new SyncManager({
+      clientId: 'foundry-client',
+      getDraft: vi.fn().mockResolvedValue({ id: 'draft-1', gameSystem: 'daggerheart' }),
+      openStream: vi.fn(async (_id, handler) => {
+        onMessage = handler;
+        return { close: vi.fn() };
+      }),
+    });
+    manager._applyRemoteDraft = vi.fn();
+    await manager.startListening(actor);
+    const applied = manager._applyRemoteDraft.mock.calls.length;
+
+    const send = (data) => onMessage({ draftId: 'draft-1', sourceClientId: 'site', ...data });
+    await send({ itemCommand: { itemId: 'i1', action: 'edit', name: 'Sem medo' } });
+    expect(item.update).toHaveBeenCalledWith({ name: 'Sem medo' });
+    await send({ itemCommand: { itemId: 'i1', action: 'delete' } });
+    expect(item.delete).toHaveBeenCalledTimes(1);
+    await send({ itemEquip: { itemId: 'w1', equipped: false } });
+    expect(weapon.update).toHaveBeenCalledWith({ 'system.equipped': false });
+    expect(manager._applyRemoteDraft).toHaveBeenCalledTimes(applied);
+  });
+});

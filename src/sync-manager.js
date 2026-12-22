@@ -42,7 +42,7 @@ import { daggerheart } from './systems/daggerheart/index.js';
 
 // Mundo de outro sistema tem o próprio adaptador; sem um, vale o D&D deste arquivo.
 const ADAPTERS = { daggerheart };
-const worldAdapter = () => ADAPTERS[worldGameSystem()] ?? null;
+export const worldAdapter = () => ADAPTERS[worldGameSystem()] ?? null;
 const patchPaths = () => worldAdapter()?.patchPaths ?? DND_PATCH_PATHS;
 
 // Debounce por Ator (o primeiro argumento): agrupa edições rápidas do mesmo
@@ -451,7 +451,11 @@ export class SyncManager {
             return;
           }
           if (message.itemEquip) {
-            await applyItemEquip(actor, message.itemEquip);
+            await (adapter?.equip ?? applyItemEquip)(actor, message.itemEquip);
+            return;
+          }
+          if (message.itemCommand) {
+            await adapter?.itemCommand?.(actor, message.itemCommand);
             return;
           }
           if (message.itemCast) {
