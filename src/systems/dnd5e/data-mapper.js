@@ -84,6 +84,9 @@ export const ATTR_MAP = {
   'system.attributes.death.failure': 'derivedStats.deathSaveFailures',
   'system.attributes.exhaustion': 'derivedStats.exhaustion',
 
+  // Inspiração heroica: marcada e gasta nos dois lados.
+  'system.attributes.inspiration': 'derivedStats.inspiration',
+
   // --- Deslocamento (FDD-47) ---
   // system.attributes.movement.walk já é o valor final pós-prepareData()
   // (raça + efeito ativo + item que altera deslocamento), então não precisa
