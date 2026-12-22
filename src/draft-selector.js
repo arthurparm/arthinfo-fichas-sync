@@ -17,7 +17,7 @@ function escapeHtml(value) {
 // aqui até a API mandar um nome de verdade.
 export function formatDraftOptionLabel(draft) {
   const name = draft?.concept?.name || draft?.title || 'Sem Nome';
-  const klass = draft?.classBuild?.classId || 'Sem Classe';
+  const klass = draft?.classBuild?.classId || draft?.daggerheart?.sheet?.className || 'Sem Classe';
   const assigned = draft?.assignedUserId ? ' — atribuída a um jogador' : '';
   return `${name} (${klass})${assigned}`;
 }
@@ -49,10 +49,30 @@ export function buildDraftLoadErrorMessage(err) {
 }
 
 export class DraftSelectorDialog {
-  constructor(apiClient, actor, syncManager) {
+  /** @param {{ newDraft?: (actor: object) => object }} [options] cria uma ficha a partir do Ator. */
+  constructor(apiClient, actor, syncManager, { newDraft = null } = {}) {
     this.apiClient = apiClient;
     this.actor = actor;
     this.syncManager = syncManager;
+    this.newDraft = newDraft;
+  }
+
+  async _link(draftId) {
+    await markFirstSyncPending(this.actor);
+    await this.actor.setFlag(MODULE_ID, 'draftId', draftId);
+    ui.notifications.info(`Actor vinculado à ficha ${draftId}`);
+    if (this.syncManager) this.syncManager.startListening(this.actor);
+  }
+
+  async _createAndLink() {
+    try {
+      const draft = this.newDraft(this.actor);
+      await this.apiClient.saveDraft(draft.id, draft);
+      await this._link(draft.id);
+    } catch (error) {
+      console.error('Arthinfo Fichas | Falha ao criar a ficha no site:', error);
+      ui.notifications.error(`Arthinfo Fichas: não foi possível criar a ficha de ${this.actor.name}: ${error?.message || 'erro desconhecido'}`);
+    }
   }
 
   async render() {
@@ -89,14 +109,14 @@ export class DraftSelectorDialog {
             const draftId = select.value;
             const selectedOption = select.selectedOptions?.[0];
             if (!draftId || selectedOption?.disabled) return;
-            await markFirstSyncPending(this.actor);
-            await this.actor.setFlag(MODULE_ID, 'draftId', draftId);
-            ui.notifications.info(`Actor vinculado à ficha ${draftId}`);
-            if (this.syncManager) {
-              this.syncManager.startListening(this.actor);
-            }
+            await this._link(draftId);
           }
-        }]
+        }, ...(this.newDraft ? [{
+          action: "create",
+          label: "Criar ficha deste Ator",
+          icon: "fas fa-plus",
+          callback: () => this._createAndLink(),
+        }] : [])]
       });
     } catch(err) {
       return DialogV2.prompt({

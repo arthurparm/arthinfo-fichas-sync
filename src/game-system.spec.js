@@ -10,9 +10,10 @@ afterEach(() => {
 });
 
 describe('trava de sistema de jogo (FDD-170)', () => {
-  it('só libera mundo de D&D; ficha sem o campo conta como D&D', () => {
+  it('só libera mundo com mapeamento; ficha sem o campo conta como D&D', () => {
     expect(worldBlockReason('dnd5e')).toBeNull();
-    expect(worldBlockReason('daggerheart')).toMatch(/Daggerheart/);
+    expect(worldBlockReason('daggerheart')).toBeNull();
+    expect(worldBlockReason('pf2e')).toMatch(/pf2e/);
     expect(draftBlockReason({}, 'dnd5e')).toBeNull();
     expect(draftBlockReason({ gameSystem: 'daggerheart' }, 'dnd5e')).toMatch(/Daggerheart.*D&D/);
     expect(draftBlockReason({}, 'daggerheart')).toMatch(/D&D.*Daggerheart/);

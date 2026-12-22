@@ -1,0 +1,283 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SyncManager } from '../../sync-manager.js';
+import { installFoundryGlobals } from '../../sync-manager.test-support.js';
+import { DraftSelectorDialog } from '../../draft-selector.js';
+import { applyDaggerheartDraft } from './apply-draft.js';
+import { newDaggerheartDraft } from './new-draft.js';
+import { plainText, readDaggerheartLive, readDaggerheartSheet } from './sheet-mapper.js';
+import { postDaggerheartRoll } from './site-roll.js';
+
+const formula = (text) => ({ getFormula: () => text });
+const item = (id, type, name, system = {}) => ({ id, type, name, img: `icons/${id}.webp`, system });
+
+// Mesma forma do Ator real (daggerheart 2.13.6), com os valores do Kirito.
+function makeActor() {
+  const items = [
+    item('dest', 'feature', 'Destemido', {
+      description: '<p>Quando rolar com Medo, você pode <strong>marcar 2 Pontos de Fadiga</strong> para rolar com Esperança em vez disso.</p>',
+      granter: { type: 'ancestry' },
+      actions: new Map([['a', { cost: [{ key: 'stress', value: 2 }] }]]),
+    }),
+    item('saber', 'feature', 'Saber é Poder', {
+      description: '<p>Você pode <strong>gastar 1 PF</strong> para ter vantagem.</p>',
+      granter: { type: 'community' },
+      actions: new Map(),
+    }),
+    item('carta1', 'domainCard', 'Armadura Corporal', { description: '', domain: 'aptidao', type: 'ability', level: 1, recallCost: 0, inVault: false }),
+    item('carta2', 'domainCard', 'Delinquente', { description: '', domain: 'aptidao', type: 'ability', level: 1, recallCost: 1, inVault: true }),
+    item('bastao', 'weapon', 'Bastão', {
+      equipped: true,
+      quantity: 1,
+      attack: { roll: { trait: 'strength', bonus: 1 }, range: 'melee', damage: { main: { value: formula('@profd10 + 3') } }, getRollData: () => ({ prof: 1 }) },
+    }),
+    item('band', 'consumable', 'Band-Aid', {
+      description: '<p>Limpe 1 Pontos de Vida.</p>',
+      quantity: 1,
+      actions: new Map([['a', { cost: [{ key: 'quantity', value: 1 }], damage: { resources: { hitPoints: { applyTo: 'hitPoints', value: formula('1') } } } }]]),
+    }),
+  ];
+  const actor = {
+    id: 'actor-1',
+    name: 'Kirito',
+    img: '',
+    items,
+    flags: { 'arthinfo-fichas-sync': { draftId: 'draft-1' } },
+    getFlag: (_scope, key) => actor.flags['arthinfo-fichas-sync'][key],
+    system: {
+      class: { value: { name: 'Mundano' }, subclass: { name: 'Nenhum' } },
+      ancestry: { name: 'Humano' },
+      community: { name: 'Acadêmico' },
+      domains: ['aptidao'],
+      traits: { agility: { value: 2 }, strength: { value: 1 }, finesse: { value: 1 }, instinct: { value: 0 }, presence: { value: 0 }, knowledge: { value: -1 } },
+      levelData: { level: { current: 1 } },
+      tier: 1,
+      evasion: 9,
+      proficiency: 1,
+      damageThresholds: { major: 1, severe: 2 },
+      bonuses: { roll: { bonus: 0 } },
+      gold: { coins: 0, handfuls: 1, bags: 0, chests: 0 },
+      experiences: { e1: { name: '1', value: 2 } },
+      resources: {
+        hitPoints: { value: 0, max: 3 }, stress: { value: 0, max: 6 }, hope: { value: 6, max: 6 }, armor: { value: 1, max: 1 },
+      },
+      usesUnarmed: false,
+      updateArmorValue: vi.fn(async ({ value }) => {
+        actor.system.resources.armor.value += value;
+      }),
+    },
+    update: vi.fn(async (changes) => {
+      for (const [path, value] of Object.entries(changes)) foundry.utils.setProperty(actor, path, value);
+    }),
+    updateEmbeddedDocuments: vi.fn(async (_type, updates) => {
+      for (const { _id, ...changes } of updates) {
+        const target = items.find((entry) => entry.id === _id);
+        for (const [path, value] of Object.entries(changes)) foundry.utils.setProperty(target, path, value);
+      }
+    }),
+    allApplicableEffects: () => [
+      { id: 'passivo', name: 'Flexível', disabled: false, isTemporary: false, statuses: new Set() },
+      { id: 'vuln', name: 'Vulnerável', disabled: false, isTemporary: false, statuses: new Set(['vulnerable']) },
+    ],
+  };
+  return actor;
+}
+
+const draftOf = (actor, extra = {}) => ({
+  id: 'draft-1',
+  gameSystem: 'daggerheart',
+  updatedAt: '2026-01-01T10:00:00.000Z',
+  concept: { name: 'Kirito' },
+  daggerheart: { sheet: readDaggerheartSheet(actor, (p) => p), live: readDaggerheartLive(actor) },
+  ...extra,
+});
+
+beforeEach(() => {
+  installFoundryGlobals();
+  global.game = {
+    system: { id: 'daggerheart', settings: { homebrew: { maxLoadout: 5, maxFear: 12 } } },
+    i18n: { localize: (key) => key },
+    user: { id: 'gm', isGM: true },
+    users: { activeGM: { id: 'gm' } },
+    actors: [],
+    messages: { contents: [] },
+    settings: { get: vi.fn() },
+  };
+  global.CONFIG = {
+    DH: {
+      DOMAIN: { allDomains: () => ({ aptidao: { label: 'Aptidão' } }), cardTypes: { ability: { label: 'Talento' } } },
+      GENERAL: { range: { melee: { label: 'Corpo a Corpo' } } },
+    },
+  };
+  global.Roll = { replaceFormulaData: (text, data) => text.replace(/@prof/g, data.prof) };
+  global.ChatMessage = { getSpeaker: () => ({}), create: vi.fn(async () => ({})) };
+});
+
+describe('leitura do Ator', () => {
+  it('traz os valores prontos e os nomes do Foundry', () => {
+    const sheet = readDaggerheartSheet(makeActor(), (path) => `ref:${path}`);
+    expect(sheet).toMatchObject({
+      className: 'Mundano',
+      ancestry: 'Humano',
+      domains: [{ id: 'aptidao', label: 'Aptidão' }],
+      evasion: 9,
+      max: { hitPoints: 3, stress: 6, hope: 6, armor: 1 },
+      attacks: [{ id: 'bastao', trait: 'strength', range: 'Corpo a Corpo', bonus: 2, damage: '1d10 + 3', img: 'ref:icons/bastao.webp' }],
+    });
+    expect(sheet.effects.map((effect) => effect.id)).toEqual(['vuln']);
+  });
+
+  it('acha o custo na ação e, sem ela, no texto', () => {
+    const { features } = readDaggerheartSheet(makeActor(), (p) => p);
+    expect(features.map(({ name, groupName, cost }) => [name, groupName, cost])).toEqual([
+      ['Destemido', 'Humano', [{ key: 'stress', value: 2 }]],
+      ['Saber é Poder', 'Acadêmico', [{ key: 'stress', value: 1 }]],
+    ]);
+  });
+
+  it('diz o que o consumível cura', () => {
+    const { inventory } = readDaggerheartSheet(makeActor(), (p) => p);
+    expect(inventory.find((entry) => entry.id === 'band').use).toEqual({ resource: 'hitPoints', formula: '1' });
+  });
+
+  it('limpa o HTML da descrição', () => {
+    expect(plainText('<p>A &amp; B</p><p>veja @UUID[Item.x]{Bola} e [[/r 1d6]]{1d6}</p><ul><li>um</li></ul>')).toBe('A & B\nveja Bola e 1d6\n• um');
+    expect(plainText('&lt;img onerror=x&gt;')).toBe('<img onerror=x>');
+  });
+});
+
+describe('ficha do site no Ator', () => {
+  it('ficha nova, sem marcas, não zera o Ator', async () => {
+    const actor = makeActor();
+    await applyDaggerheartDraft(actor, newDaggerheartDraft(actor), null);
+    expect(actor.update).not.toHaveBeenCalled();
+    expect(actor.system.updateArmorValue).not.toHaveBeenCalled();
+  });
+
+  it('escreve só o que o site mudou, dentro do limite', async () => {
+    const actor = makeActor();
+    const previous = draftOf(actor);
+    const next = structuredClone(previous);
+    next.daggerheart.live.marks = { hitPoints: 9, stress: 0, hope: 6, armor: 0 };
+    next.daggerheart.live.vault = ['carta1'];
+    next.daggerheart.live.stock.band = 0;
+    actor.system.resources.stress.value = 4; // edição do Foundry ainda na fila
+    await applyDaggerheartDraft(actor, next, previous);
+    expect(actor.update).toHaveBeenCalledWith({ 'system.resources.hitPoints.value': 3 });
+    expect(actor.system.updateArmorValue).toHaveBeenCalledWith({ value: -1 });
+    expect(actor.updateEmbeddedDocuments).toHaveBeenCalledWith('Item', [
+      { _id: 'carta1', 'system.inVault': true },
+      { _id: 'carta2', 'system.inVault': false },
+      { _id: 'band', 'system.quantity': 0 },
+    ]);
+  });
+
+  it('só o mestre ativo escreve', async () => {
+    game.users.activeGM = { id: 'outro' };
+    const actor = makeActor();
+    const next = draftOf(actor);
+    next.daggerheart.live.marks.armor = 0;
+    await applyDaggerheartDraft(actor, next, null);
+    expect(actor.system.updateArmorValue).not.toHaveBeenCalled();
+  });
+});
+
+describe('SyncManager num mundo de Daggerheart', () => {
+  function setup() {
+    const actor = makeActor();
+    const patches = [];
+    const apiClient = {
+      patchDraft: vi.fn(async (_id, patch) => {
+        patches.push(patch);
+        const { applyPatchLocally } = await import('../../draft-diff.js');
+        return { ...applyPatchLocally(manager.lastKnownDraft.get(actor.id), patch), updatedAt: '2026-01-01T10:01:00.000Z' };
+      }),
+      saveDraft: vi.fn(),
+      missingImages: vi.fn(async () => []),
+    };
+    const manager = new SyncManager(apiClient);
+    manager._ensureImages = vi.fn();
+    // Base como a ficha fica depois da primeira sincronização.
+    const base = draftOf(actor);
+    manager._overlayActorOntoDraft(actor, base);
+    manager.lastKnownDraft.set(actor.id, base);
+    manager.lastAppliedDraft.set(actor.id, base);
+    return { actor, apiClient, manager, patches };
+  }
+
+  it('Ator igual à ficha não envia nada', async () => {
+    const { actor, apiClient, manager } = setup();
+    await manager._executeActorUpdate(actor, 'draft-1');
+    await manager._executeItemUpdate(actor, 'draft-1');
+    expect(apiClient.patchDraft).not.toHaveBeenCalled();
+    expect(apiClient.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('marcar Fadiga no Foundry envia só a marca', async () => {
+    const { actor, manager, patches } = setup();
+    actor.system.resources.stress.value = 2;
+    await manager._executeActorUpdate(actor, 'draft-1');
+    expect(patches).toEqual([{ set: { 'daggerheart.live.marks.stress': 2 } }]);
+  });
+
+  it('marca do site chega ao Ator e não volta como edição', async () => {
+    const { actor, apiClient, manager } = setup();
+    manager.handleActorUpdate = vi.fn();
+    const next = structuredClone(manager.lastKnownDraft.get(actor.id));
+    next.daggerheart.live.marks.hitPoints = 2;
+    manager.lastKnownDraft.set(actor.id, next);
+    await manager._queueRemoteApply(actor);
+    expect(actor.system.resources.hitPoints.value).toBe(2);
+    expect(manager.handleActorUpdate).toHaveBeenCalledOnce();
+    await manager._executeActorUpdate(actor, 'draft-1');
+    expect(apiClient.patchDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('rolagem no chat', () => {
+  const roll = { id: 'r1', kind: 'duality', label: 'Agilidade', dieSize: 12, diceCount: 2, dice: [3, 9], modifier: 2, total: 14 };
+  beforeEach(() => {
+    global.ui.resources = { updateFear: vi.fn() };
+  });
+  const withFear = (gm) =>
+    game.settings.get.mockImplementation((_scope, key) => (key === 'Automation' ? { hopeFear: { gm } } : 4));
+
+  it('diz se saiu com Esperança ou com Medo', async () => {
+    withFear(false);
+    await postDaggerheartRoll(makeActor(), roll);
+    expect(ChatMessage.create.mock.calls[0][0].flavor).toContain('Agilidade. Esperança 3, Medo 9: com Medo');
+    expect(ui.resources.updateFear).not.toHaveBeenCalled();
+  });
+
+  it('com a automação ligada soma Medo, e a troca devolve', async () => {
+    withFear(true);
+    await postDaggerheartRoll(makeActor(), roll);
+    expect(ui.resources.updateFear).toHaveBeenLastCalledWith(5);
+    await postDaggerheartRoll(makeActor(), { ...roll, id: 'r1:flip', dice: [9, 3], flipOf: 'r1' });
+    expect(ui.resources.updateFear).toHaveBeenLastCalledWith(3);
+  });
+
+  it('rolagem já publicada não soma Medo de novo', async () => {
+    withFear(true);
+    game.messages.contents = [{ getFlag: (_s, key) => (key === 'rollId' ? 'r1' : undefined), flags: { 'arthinfo-fichas-sync': { rollId: 'r1' } } }];
+    await postDaggerheartRoll(makeActor(), roll);
+    expect(ui.resources.updateFear).not.toHaveBeenCalled();
+  });
+});
+
+describe('criar a ficha pelo Ator', () => {
+  it('cria no site como Daggerheart e vincula', async () => {
+    const wait = vi.fn(async () => null);
+    global.foundry.applications = { api: { DialogV2: { wait } } };
+    const actor = makeActor();
+    actor.setFlag = vi.fn();
+    const apiClient = { listDrafts: async () => [], saveDraft: vi.fn(async () => ({})) };
+    const manager = { startListening: vi.fn() };
+    await new DraftSelectorDialog(apiClient, actor, manager, { newDraft: newDaggerheartDraft }).render();
+    await wait.mock.calls[0][0].buttons.find((button) => button.action === 'create').callback();
+    const [id, draft] = apiClient.saveDraft.mock.calls[0];
+    expect(draft).toMatchObject({ id, title: 'Kirito', gameSystem: 'daggerheart' });
+    expect(draft.daggerheart).toBeUndefined();
+    expect(actor.setFlag).toHaveBeenCalledWith('arthinfo-fichas-sync', 'draftId', id);
+    expect(manager.startListening).toHaveBeenCalledWith(actor);
+  });
+});

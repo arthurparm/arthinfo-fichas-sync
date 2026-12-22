@@ -1,10 +1,10 @@
-// Sistema de jogo do mundo x sistema da ficha (FDD-170). O mapeamento de campos
-// deste módulo é do D&D: num mundo de outro sistema ele leria e escreveria
-// caminhos que não existem no Ator, então nada sincroniza ali.
+// Sistema de jogo do mundo x sistema da ficha (FDD-170). Cada sistema tem o seu
+// mapeamento de campos (src/systems/): num mundo sem mapeamento o módulo leria e
+// escreveria caminhos que não existem no Ator, então nada sincroniza ali.
 export const DEFAULT_GAME_SYSTEM = 'dnd5e';
 
-// Sistemas que o módulo sabe sincronizar. Daggerheart entra com o FDD-171.
-export const SYNCABLE_SYSTEMS = new Set(['dnd5e']);
+// Sistemas que o módulo sabe sincronizar.
+export const SYNCABLE_SYSTEMS = new Set(['dnd5e', 'daggerheart']);
 
 const LABELS = { dnd5e: 'D&D 5e', daggerheart: 'Daggerheart' };
 

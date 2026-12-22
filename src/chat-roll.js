@@ -13,6 +13,7 @@ const KIND_LABEL = {
   'hit-die': 'Dado de vida',
   damage: 'Dano',
   heal: 'Cura',
+  duality: 'Dados de Dualidade',
 };
 
 // O flavor e o content do ChatMessage são renderizados como HTML, e o label da
@@ -32,6 +33,7 @@ export function flavorFor(roll) {
 }
 
 export function formulaFor(roll) {
+  if (typeof roll?.formula === 'string' && roll.formula) return roll.formula;
   const count = Math.max(1, Number(roll?.diceCount) || 1);
   const dieSize = Number(roll?.dieSize) || 20;
   const dice = `${count}d${dieSize}`;
@@ -57,6 +59,8 @@ function alreadyPosted(rollId) {
 }
 
 function buildEvaluatedRoll(roll) {
+  // Com fórmula própria os dados podem ter tamanhos diferentes: vai como texto.
+  if (roll?.formula) return null;
   const faces = facesFrom(roll);
   if (faces.length === 0 || typeof Roll !== 'function' || typeof Roll.fromTerms !== 'function') {
     return null;
@@ -91,16 +95,17 @@ function buildEvaluatedRoll(roll) {
   return foundryRoll;
 }
 
-export async function postSiteRollToChat(actor, roll) {
-  if (!actor || !roll?.id) return;
+/** Devolve true se este cliente publicou a mensagem. `detail` entra depois do nome da rolagem. */
+export async function postSiteRollToChat(actor, roll, { detail = '' } = {}) {
+  if (!actor || !roll?.id) return false;
   // game.user?.isGM sozinho deixa CADA GM conectado postar a própria
   // mensagem — com dois Mestres ativos na mesma sessão (ex: "Lucas" e
   // "Gamemaster"), a rolagem aparecia duplicada no chat. activeGM elege um
   // único GM de forma consistente entre todos os clientes conectados.
-  if (game.user?.id !== game.users?.activeGM?.id) return;
-  if (alreadyPosted(roll.id)) return;
+  if (game.user?.id !== game.users?.activeGM?.id) return false;
+  if (alreadyPosted(roll.id)) return false;
 
-  const flavor = escapeChatHtml(flavorFor(roll));
+  const flavor = escapeChatHtml(detail ? `${flavorFor(roll)}. ${detail}` : flavorFor(roll));
   const flags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind } };
   const speaker = typeof ChatMessage.getSpeaker === 'function' ? ChatMessage.getSpeaker({ actor }) : { alias: actor.name };
 
@@ -117,7 +122,7 @@ export async function postSiteRollToChat(actor, roll) {
     if (foundryRoll && typeof foundryRoll.toMessage === 'function') {
       try {
         await foundryRoll.toMessage({ speaker, flavor, flags });
-        return;
+        return true;
       } catch (error) {
         // dnd5e D20Roll/toMessage recusa Die genérico em teste de atributo,
         // perícia, save e ataque — sem este fallback a rolagem some do chat.
@@ -126,7 +131,9 @@ export async function postSiteRollToChat(actor, roll) {
     }
 
     await ChatMessage.create({ speaker, flavor, flags, content });
+    return true;
   } catch (error) {
     console.error('Arthinfo Fichas | Falha ao publicar rolagem no chat:', error);
+    return false;
   }
 }

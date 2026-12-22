@@ -1,0 +1,40 @@
+// Rolagem do site no chat do Foundry (FDD-172). Sai como rolagem comum, não como a
+// rolagem de dualidade do sistema: quem soma Esperança e limpa Fadiga é a ficha do
+// site, e a do sistema faria isso de novo.
+import { postSiteRollToChat } from '../../chat-roll.js';
+
+function outcome([hope, fear] = []) {
+  if (hope === fear) return 'crítico';
+  return hope > fear ? 'com Esperança' : 'com Medo';
+}
+
+function automatesFear() {
+  try {
+    return game.settings.get('daggerheart', 'Automation')?.hopeFear?.gm === true;
+  } catch {
+    return false;
+  }
+}
+
+// O Medo é da mesa, não da ficha. Segue a opção de automação do mundo.
+async function changeFear(amount) {
+  if (!automatesFear() || typeof ui.resources?.updateFear !== 'function') return;
+  const max = Number(game.system?.settings?.homebrew?.maxFear) || 12;
+  const current = Number(game.settings.get('daggerheart', 'ResourcesFear')) || 0;
+  await ui.resources.updateFear(Math.max(0, Math.min(max, current + amount)));
+}
+
+export async function postDaggerheartRoll(actor, roll) {
+  const duality = roll?.kind === 'duality' && Array.isArray(roll.dice);
+  const detail = duality
+    ? `Esperança ${roll.dice[0]}, Medo ${roll.dice[1]}: ${outcome(roll.dice)}${roll.flipOf ? ' (trocada)' : ''}`
+    : '';
+  const posted = await postSiteRollToChat(actor, roll, { detail });
+  if (!posted || !duality) return;
+  try {
+    if (roll.flipOf) await changeFear(-1);
+    else if (roll.dice[1] > roll.dice[0]) await changeFear(1);
+  } catch (error) {
+    console.warn('Arthinfo Fichas | Não foi possível atualizar o Medo do mestre:', error);
+  }
+}

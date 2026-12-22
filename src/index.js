@@ -12,10 +12,11 @@ import {
 import { SyncManager } from './sync-manager.js';
 import { runLegacyMigration } from './legacy-migration.js';
 import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
+import { newDaggerheartDraft } from './systems/daggerheart/new-draft.js';
 import { MODULE_ID, clearFlag, readFlag } from './module-id.js';
 import { BACKEND_URL } from './backend-url.js';
 import { getStatusPanelClass } from './status-panel.js';
-import { worldBlockReason } from './game-system.js';
+import { gameSystemLabel, worldBlockReason, worldGameSystem } from './game-system.js';
 import { startPresenceHeartbeat } from './presence-heartbeat.js';
 
 let apiClient = null;
@@ -35,6 +36,11 @@ function warnBlockedWorld() {
 
 function openCompendiumSyncDialog() {
   if (warnBlockedWorld()) return;
+  // O compêndio alimenta o criador de fichas do site, que é só do D&D.
+  if (worldGameSystem() !== 'dnd5e') {
+    ui.notifications.warn(`Arthinfo Fichas: o compêndio da mesa é só de D&D 5e; este mundo usa ${gameSystemLabel(worldGameSystem())}.`);
+    return;
+  }
   const mesaKey = getStringSetting('mesaKey');
   if (!mesaKey) {
     ui.notifications.warn('Cole a chave da mesa nas configurações do módulo para sincronizar o compêndio.');
@@ -163,7 +169,9 @@ async function openDraftSelector(actor) {
     await unlinkActor(actor);
   }
 
-  new DraftSelectorDialog(apiClient, actor, syncManager).render(true);
+  // Ficha de Daggerheart nasce do Ator: o site não tem criador para ela.
+  const newDraft = worldGameSystem() === 'daggerheart' ? newDaggerheartDraft : null;
+  new DraftSelectorDialog(apiClient, actor, syncManager, { newDraft }).render(true);
 }
 
 // Se o botão do menu de configurações não renderizar certinho na sua versão do

@@ -37,7 +37,13 @@ import { encodePortrait } from './portrait.js';
 import { ImageStore, isImageRef } from './image-store.js';
 import { actorHasNoMaxHp, repairClassHitPoints, startAtFullHitPoints } from './systems/dnd5e/class-hit-points.js';
 import { SyncStatusTracker } from './sync-status.js';
-import { draftBlockReason } from './game-system.js';
+import { draftBlockReason, worldGameSystem } from './game-system.js';
+import { daggerheart } from './systems/daggerheart/index.js';
+
+// Mundo de outro sistema tem o próprio adaptador; sem um, vale o D&D deste arquivo.
+const ADAPTERS = { daggerheart };
+const worldAdapter = () => ADAPTERS[worldGameSystem()] ?? null;
+const patchPaths = () => worldAdapter()?.patchPaths ?? DND_PATCH_PATHS;
 
 // Debounce por Ator (o primeiro argumento): agrupa edições rápidas do mesmo
 // Ator. Um timer único para todos fazia a edição de um Ator cancelar a de
@@ -434,7 +440,12 @@ export class SyncManager {
       const handle = await this.apiClient.openStream(
         draftId,
         async (message) => {
+          const adapter = worldAdapter();
           if (message.roll) {
+            if (adapter) {
+              await adapter.postRoll(actor, message.roll);
+              return;
+            }
             await postSiteRollToChat(actor, message.roll);
             await consumeSiteHitDieRoll(actor, message.roll);
             return;
@@ -552,6 +563,9 @@ export class SyncManager {
         this.activeSyncs.delete(actor.id);
         this.ownWritesDuringApply.delete(actor.id);
       }
+      // Os ganchos ficam mudos durante a aplicação: o que o sistema mudou por conta
+      // própria (ex.: condição ao encher a Fadiga) sai agora. Sem diferença, nada é enviado.
+      if (worldAdapter()) this.handleActorUpdate(actor);
     });
     const tail = run.catch((error) => {
       console.error(`Arthinfo Fichas | Falha ao aplicar a ficha do site em ${actor.name}:`, error);
@@ -575,7 +589,7 @@ export class SyncManager {
     if (!applied) return null;
     const target = foundry.utils.deepClone(applied);
     overlay(actor, target);
-    return { patch: buildPatch(applied, target, DND_PATCH_PATHS), target, applied };
+    return { patch: buildPatch(applied, target, patchPaths()), target, applied };
   }
 
   // O que este cliente acabou de gravar já está no Ator: entra em
@@ -604,6 +618,11 @@ export class SyncManager {
    *   fila. Sem ela (carga inicial), a ficha inteira é aplicada.
    */
   async _applyRemoteDraft(actor, data, { seedFromActor = false, previous = null } = {}) {
+    const adapter = worldAdapter();
+    if (adapter) {
+      if (!seedFromActor) await adapter.apply(actor, data, previous);
+      return;
+    }
     const changedOnSite = (path) =>
       !previous || !deepEqual(foundry.utils.getProperty(previous, path), foundry.utils.getProperty(data, path));
     // Antes de criar/atualizar itens: se o Ator ainda não tem PV máximo, quem
@@ -802,7 +821,33 @@ export class SyncManager {
     this.debouncedActorUpdate(actor, draftId);
   }
 
+  _overlayPortrait(actor, base) {
+    // Retrato: só Foundry -> site. A ficha não deve alterar o img do Ator.
+    // Enquanto o retrato não foi gerado, mantém o que a ficha já tem.
+    // Preferência: referência por hash (API guarda a imagem); reserva: cópia
+    // embutida na ficha.
+    const portrait = this.portraits.get(actor.id);
+    let portraitValue;
+    const portraitRef = this.images.get(actor.img);
+    if (portraitRef) portraitValue = portraitRef;
+    else if (portrait && portrait.img === actor.img) portraitValue = portrait.dataUrl;
+    if (portraitValue !== undefined) {
+      // Ator sem retrato utilizável só limpa o que a ficha tinha (caminho/URL
+      // antiga); não inventa um campo vazio onde não havia nada.
+      const current = foundry.utils.getProperty(base, 'concept.portraitUrl');
+      if (portraitValue || current) {
+        foundry.utils.setProperty(base, 'concept.portraitUrl', portraitValue);
+      }
+    }
+  }
+
   _overlayActorOntoDraft(actor, base) {
+    const adapter = worldAdapter();
+    if (adapter) {
+      adapter.overlay(actor, base, this._imgOf);
+      this._overlayPortrait(actor, base);
+      return;
+    }
     // Ator sem classe/PV aplicado (hp.max 0) ainda não tem PV de verdade:
     // não envia hp.* pro site, que senão mostra 0/0 e "caído" (FDD-90).
     const actorHasNoHp = !(foundry.utils.getProperty(actor, 'system.attributes.hp.max') > 0);
@@ -848,23 +893,7 @@ export class SyncManager {
       }
     }
 
-    // Retrato: só Foundry -> site. A ficha não deve alterar o img do Ator.
-    // Enquanto o retrato não foi gerado, mantém o que a ficha já tem.
-    // Preferência: referência por hash (API guarda a imagem); reserva: cópia
-    // embutida na ficha.
-    const portrait = this.portraits.get(actor.id);
-    let portraitValue;
-    const portraitRef = this.images.get(actor.img);
-    if (portraitRef) portraitValue = portraitRef;
-    else if (portrait && portrait.img === actor.img) portraitValue = portrait.dataUrl;
-    if (portraitValue !== undefined) {
-      // Ator sem retrato utilizável só limpa o que a ficha tinha (caminho/URL
-      // antiga); não inventa um campo vazio onde não havia nada.
-      const current = foundry.utils.getProperty(base, 'concept.portraitUrl');
-      if (portraitValue || current) {
-        foundry.utils.setProperty(base, 'concept.portraitUrl', portraitValue);
-      }
-    }
+    this._overlayPortrait(actor, base);
     base.conditions = serializeActorConditions(actor, this._imgOf);
     base.effects = serializeActorEffects(actor, this._imgOf);
     // Sentidos, resistências, proficiências de armadura/arma e idiomas —
@@ -901,6 +930,11 @@ export class SyncManager {
   }
 
   _overlayItemsOntoDraft(actor, base) {
+    // Item muda número do Ator (armadura, arma equipada): o adaptador relê tudo.
+    if (worldAdapter()) {
+      this._overlayActorOntoDraft(actor, base);
+      return;
+    }
     const itemsData = [];
     // Id local do dote → _id no draft. Prefixo que não é dote nosso fica como está.
     const localFeatToDraft = localFeatIdsToDraftIds(actor.items);
@@ -965,7 +999,7 @@ export class SyncManager {
   async _persistDraft(draftId, before, next) {
     if (this.patchSupported === false) return this.apiClient.saveDraft(draftId, next);
 
-    const patch = buildPatch(before, next, DND_PATCH_PATHS);
+    const patch = buildPatch(before, next, patchPaths());
     if (patch === null) return null;
     if (patch === UNSUPPORTED) return this.apiClient.saveDraft(draftId, next);
 
@@ -1086,6 +1120,7 @@ export class SyncManager {
       const path = effect?.img || effect?.icon;
       if (path) paths.add(path);
     }
+    for (const path of worldAdapter()?.extraImagePaths(actor) ?? []) paths.add(path);
     await this.images.ensure(paths, new Set([actor.img]));
 
     if (this.images.get(actor.img)) {
