@@ -109,10 +109,8 @@ function readFeatures(actor, names, imgOf) {
     .sort((a, b) => rank(a.group) - rank(b.group));
 }
 
-function domainLabel(id) {
-  const domain = CONFIG.DH?.DOMAIN?.allDomains?.()[id] ?? CONFIG.DH?.DOMAIN?.domains?.[id];
-  return localize(domain?.label) || id;
-}
+const domainOf = (id) => CONFIG.DH?.DOMAIN?.allDomains?.()[id] ?? CONFIG.DH?.DOMAIN?.domains?.[id];
+const domainLabel = (id) => localize(domainOf(id)?.label) || id;
 
 function readCards(actor, imgOf) {
   return itemsOf(actor)
@@ -126,6 +124,7 @@ function readCards(actor, imgOf) {
         text,
         domain: item.system.domain,
         domainLabel: domainLabel(item.system.domain),
+        domainImg: imgOf(domainOf(item.system.domain)?.src),
         typeLabel: localize(CONFIG.DH?.DOMAIN?.cardTypes?.[item.system.type]?.label),
         level: int(item.system.level),
         recall: int(item.system.recallCost),
@@ -190,7 +189,7 @@ export function readDaggerheartSheet(actor, imgOf) {
     subclass: names.subclass,
     ancestry: names.ancestry,
     community: names.community,
-    domains: [...(system.domains ?? [])].map((id) => ({ id, label: domainLabel(id) })),
+    domains: [...(system.domains ?? [])].map((id) => ({ id, label: domainLabel(id), img: imgOf(domainOf(id)?.src) })),
     traits: Object.fromEntries(TRAITS.map((key) => [key, int(system.traits?.[key]?.value)])),
     rollBonus: int(system.bonuses?.roll?.bonus),
     evasion: int(system.evasion),
@@ -228,5 +227,14 @@ export function readDaggerheartLive(actor) {
 
 /** Imagens que não estão em nenhum item nem efeito do Ator. */
 export function extraImagePaths(actor) {
-  return [actor.system?.attack?.img].filter(Boolean);
+  const domains = [
+    ...(actor.system?.domains ?? []),
+    ...itemsOf(actor).filter((item) => item.type === 'domainCard').map((item) => item.system.domain),
+  ];
+  return [actor.system?.attack?.img, ...domains.map((id) => domainOf(id)?.src)].filter(Boolean);
+}
+
+/** Arte de carta aparece grande na ficha: sobe no tamanho de retrato. */
+export function largeImagePaths(actor) {
+  return itemsOf(actor).filter((item) => item.type === 'domainCard' && item.img).map((item) => item.img);
 }

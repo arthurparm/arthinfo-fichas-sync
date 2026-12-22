@@ -35,13 +35,29 @@ export function fitWithin(width, height, max = PORTRAIT_MAX_SIDE) {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-function loadImage(src, doc) {
-  return new Promise((resolve, reject) => {
-    const image = new doc.defaultView.Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error(`Não foi possível carregar a imagem ${src}`));
-    image.src = src;
-  });
+/** SVG que herda a cor do texto sai preto num canvas e some no fundo escuro: vai branco. */
+export function whiteGlyph(svg) {
+  return /currentColor/i.test(svg) ? svg.replace(/currentColor/gi, '#fff') : null;
+}
+
+async function glyphUrl(src) {
+  const response = await fetch(src);
+  const svg = response.ok ? whiteGlyph(await response.text()) : null;
+  return svg ? URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) : null;
+}
+
+async function loadImage(src, doc) {
+  const glyph = isSvgPath(src) ? await glyphUrl(src).catch(() => null) : null;
+  try {
+    return await new Promise((resolve, reject) => {
+      const image = new doc.defaultView.Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error(`Não foi possível carregar a imagem ${src}`));
+      image.src = glyph ?? src;
+    });
+  } finally {
+    if (glyph) URL.revokeObjectURL(glyph);
+  }
 }
 
 /**

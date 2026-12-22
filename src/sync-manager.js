@@ -1121,7 +1121,7 @@ export class SyncManager {
       if (path) paths.add(path);
     }
     for (const path of worldAdapter()?.extraImagePaths(actor) ?? []) paths.add(path);
-    await this.images.ensure(paths, new Set([actor.img]));
+    await this.images.ensure(paths, new Set([actor.img, ...(worldAdapter()?.largeImagePaths(actor) ?? [])]));
 
     if (this.images.get(actor.img)) {
       this.portraits.delete(actor.id);

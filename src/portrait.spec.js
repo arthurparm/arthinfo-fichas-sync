@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PORTRAIT_MAX_CHARS, encodeImage, encodePortrait, fitWithin, isGenericPortrait } from './portrait.js';
+import { PORTRAIT_MAX_CHARS, encodeImage, encodePortrait, fitWithin, isGenericPortrait, whiteGlyph } from './portrait.js';
 import { SyncManager } from './sync-manager.js';
 
 function fakeDoc(dataUrl, { onCanvas, ctxs = [] } = {}) {
@@ -33,6 +33,11 @@ describe('SVG ganha fundo escuro (FDD-154)', () => {
     const png = [];
     await encodeImage('icons/x.png', { doc: fakeDoc('data:image/webp;base64,AAAA', { ctxs: png }), load: load(64, 64) });
     expect(png[0].fillRect).not.toHaveBeenCalled();
+  });
+
+  it('SVG que herda a cor do texto vai branco; os outros ficam como são', () => {
+    expect(whiteGlyph('<svg fill="currentColor"/>')).toBe('<svg fill="#fff"/>');
+    expect(whiteGlyph('<svg fill="#c00"/>')).toBeNull();
   });
 
   it('query string não esconde a silhueta do ator', () => {

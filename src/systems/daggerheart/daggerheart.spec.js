@@ -4,7 +4,7 @@ import { installFoundryGlobals } from '../../sync-manager.test-support.js';
 import { DraftSelectorDialog } from '../../draft-selector.js';
 import { applyDaggerheartDraft } from './apply-draft.js';
 import { newDaggerheartDraft } from './new-draft.js';
-import { plainText, readDaggerheartLive, readDaggerheartSheet } from './sheet-mapper.js';
+import { extraImagePaths, largeImagePaths, plainText, readDaggerheartLive, readDaggerheartSheet } from './sheet-mapper.js';
 import { postDaggerheartRoll } from './site-roll.js';
 
 const formula = (text) => ({ getFormula: () => text });
@@ -104,7 +104,7 @@ beforeEach(() => {
   };
   global.CONFIG = {
     DH: {
-      DOMAIN: { allDomains: () => ({ aptidao: { label: 'Aptidão' } }), cardTypes: { ability: { label: 'Talento' } } },
+      DOMAIN: { allDomains: () => ({ aptidao: { label: 'Aptidão', src: 'dominios/aptidao.webp' } }), cardTypes: { ability: { label: 'Talento' } } },
       GENERAL: { range: { melee: { label: 'Corpo a Corpo' } } },
     },
   };
@@ -113,12 +113,21 @@ beforeEach(() => {
 });
 
 describe('leitura do Ator', () => {
+  it('arte da carta e símbolo do domínio vêm do Foundry', () => {
+    const actor = makeActor();
+    const card = readDaggerheartSheet(actor, (path) => `ref:${path}`).cards[0];
+    const { img } = [...actor.items].find((entry) => entry.type === 'domainCard');
+    expect(card).toMatchObject({ img: `ref:${img}`, domainImg: 'ref:dominios/aptidao.webp' });
+    expect(extraImagePaths(actor)).toContain('dominios/aptidao.webp');
+    expect(largeImagePaths(actor)).toContain(img);
+  });
+
   it('traz os valores prontos e os nomes do Foundry', () => {
     const sheet = readDaggerheartSheet(makeActor(), (path) => `ref:${path}`);
     expect(sheet).toMatchObject({
       className: 'Mundano',
       ancestry: 'Humano',
-      domains: [{ id: 'aptidao', label: 'Aptidão' }],
+      domains: [{ id: 'aptidao', label: 'Aptidão', img: 'ref:dominios/aptidao.webp' }],
       evasion: 9,
       max: { hitPoints: 3, stress: 6, hope: 6, armor: 1 },
       attacks: [{ id: 'bastao', trait: 'strength', range: 'Corpo a Corpo', bonus: 2, damage: '1d10 + 3', img: 'ref:icons/bastao.webp' }],
