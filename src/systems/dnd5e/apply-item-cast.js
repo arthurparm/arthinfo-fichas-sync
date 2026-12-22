@@ -1,4 +1,4 @@
-import { readFlag } from './module-id.js';
+import { readFlag } from '../../module-id.js';
 // Conjurar magia pelo site (POST /api/drafts/:id/items/:itemId/cast) não
 // desconta nada sozinho — o POST só distribui o comando (mesmo padrão de
 // chat-roll.js/apply-item-equip.js). Este módulo aplica o efeito real:

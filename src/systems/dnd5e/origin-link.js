@@ -8,7 +8,7 @@
 // como texto opaco; este também, senão um sync novo reescreve a origem que
 // o site ainda não decidiu mudar.
 
-import { readFlag } from './module-id.js';
+import { readFlag } from '../../module-id.js';
 
 export function splitAdvancementOrigin(origin) {
   if (typeof origin !== 'string') return null;

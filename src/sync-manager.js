@@ -12,30 +12,32 @@ import {
   readItemComputedCombat,
   foundrySkillValueToProficiencyLevel,
   proficiencyLevelToFoundrySkillValue,
-} from './data-mapper.js';
+} from './systems/dnd5e/data-mapper.js';
+import { DND_PATCH_PATHS } from './systems/dnd5e/patch-paths.js';
 import { UNSUPPORTED, applyPatchLocally, buildPatch, deepEqual } from './draft-diff.js';
 import { findItemsByCatalogKeys, compendiumImg } from './compendium-sync.js';
 import { postSiteRollToChat } from './chat-roll.js';
-import { consumeSiteHitDieRoll } from './consume-hit-die.js';
+import { consumeSiteHitDieRoll } from './systems/dnd5e/consume-hit-die.js';
 import { getDraftIdsLinkedToOtherActors } from './draft-selector.js';
-import { applyItemEquip } from './apply-item-equip.js';
-import { applyItemCast } from './apply-item-cast.js';
-import { applyRest } from './apply-rest.js';
-import { applySpellSlot } from './apply-spell-slot.js';
-import { isCachedSpell } from './cached-spell.js';
+import { applyItemEquip } from './systems/dnd5e/apply-item-equip.js';
+import { applyItemCast } from './systems/dnd5e/apply-item-cast.js';
+import { applyRest } from './systems/dnd5e/apply-rest.js';
+import { applySpellSlot } from './systems/dnd5e/apply-spell-slot.js';
+import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
 import {
   draftFeatIdsToLocalIds,
   forgetDeletedFeatIds,
   localFeatIdsToDraftIds,
   rememberCreatedFeats,
   rewriteItemAdvancementOrigin,
-} from './origin-link.js';
+} from './systems/dnd5e/origin-link.js';
 import { LEGACY_MODULE_ID, MODULE_ID, adoptLegacyModuleFlags, legacyModuleFlagDeletions, readFlag } from './module-id.js';
 import { clearFirstSyncPending, shouldSeedDraftFromActor } from './first-link.js';
 import { encodePortrait } from './portrait.js';
 import { ImageStore, isImageRef } from './image-store.js';
-import { actorHasNoMaxHp, repairClassHitPoints, startAtFullHitPoints } from './class-hit-points.js';
+import { actorHasNoMaxHp, repairClassHitPoints, startAtFullHitPoints } from './systems/dnd5e/class-hit-points.js';
 import { SyncStatusTracker } from './sync-status.js';
+import { draftBlockReason } from './game-system.js';
 
 // Debounce por Ator (o primeiro argumento): agrupa edições rápidas do mesmo
 // Ator. Um timer único para todos fazia a edição de um Ator cancelar a de
@@ -318,6 +320,9 @@ export class SyncManager {
     // Atores vinculados a uma ficha que não existe mais (apagada no site,
     // FDD-155): o index.js pergunta uma vez se o mestre quer desvincular.
     this.missingDrafts = new Map();
+    // Atores ligados a uma ficha de outro sistema de jogo (FDD-170): nada sai
+    // nem entra enquanto o vínculo existir.
+    this.blockedActors = new Set();
     this.activeSyncs = new Set();
     // Última ficha completa conhecida por ator, pra poder mesclar os campos
     // que o Foundry não conhece (concept, identity, equipment, etc.) ao
@@ -394,6 +399,16 @@ export class SyncManager {
           throw new Error('A API respondeu 404 para a ficha, mas não confirmou a lista de fichas. Confira o endereço do backend.');
         }
         this.missingDrafts.delete(actor.id);
+        const blockReason = initialDraft ? draftBlockReason(initialDraft) : null;
+        if (blockReason) {
+          this.streams.delete(actor.id);
+          this.blockedActors.add(actor.id);
+          this.status.setStream(actor.id, 'closed');
+          this.status.markError(actor.id, `Não sincroniza: ${blockReason}`);
+          ui.notifications.warn(`Arthinfo Fichas: ${actor.name} não sincroniza: ${blockReason}`);
+          return;
+        }
+        this.blockedActors.delete(actor.id);
         if (initialDraft) {
           this.lastKnownDraft.set(actor.id, initialDraft);
           // FDD-60: primeiro vínculo de um Ator que já é personagem: o Ator
@@ -499,6 +514,7 @@ export class SyncManager {
     this.lastBiography.delete(actor.id);
     this.portraits.delete(actor.id);
     this.missingDrafts.delete(actor.id);
+    this.blockedActors.delete(actor.id);
     this.status.forget(actor.id);
   }
 
@@ -559,7 +575,7 @@ export class SyncManager {
     if (!applied) return null;
     const target = foundry.utils.deepClone(applied);
     overlay(actor, target);
-    return { patch: buildPatch(applied, target), target, applied };
+    return { patch: buildPatch(applied, target, DND_PATCH_PATHS), target, applied };
   }
 
   // O que este cliente acabou de gravar já está no Ator: entra em
@@ -776,7 +792,7 @@ export class SyncManager {
   }
 
   async handleActorUpdate(actor, _changes) {
-    if (this.activeSyncs.has(actor.id)) return;
+    if (this.activeSyncs.has(actor.id) || this.blockedActors.has(actor.id)) return;
 
     const draftId = readFlag(actor, 'draftId');
     if (!draftId) return;
@@ -949,7 +965,7 @@ export class SyncManager {
   async _persistDraft(draftId, before, next) {
     if (this.patchSupported === false) return this.apiClient.saveDraft(draftId, next);
 
-    const patch = buildPatch(before, next);
+    const patch = buildPatch(before, next, DND_PATCH_PATHS);
     if (patch === null) return null;
     if (patch === UNSUPPORTED) return this.apiClient.saveDraft(draftId, next);
 
@@ -1081,7 +1097,7 @@ export class SyncManager {
   }
 
   async handleItemUpdate(actor) {
-    if (this.activeSyncs.has(actor.id)) return;
+    if (this.activeSyncs.has(actor.id) || this.blockedActors.has(actor.id)) return;
     const draftId = readFlag(actor, 'draftId');
     if (!draftId) return;
     if (isDraftClaimedByAnotherActor(actor, draftId)) return;

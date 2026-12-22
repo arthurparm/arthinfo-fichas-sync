@@ -46,6 +46,21 @@ export default [
     languageOptions: { globals: { ...globals.browser, ...globals.node, ...foundryGlobals } },
   },
   {
+    // Só estes arquivos ligam o código comum ao sistema de jogo (src/systems/);
+    // o resto de src/ não conhece nenhum, e um sistema não conhece o outro.
+    files: ['src/*.js'],
+    ignores: ['**/*.spec.js', 'src/index.js', 'src/sync-manager.js', 'src/compendium-sync.js'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [{ regex: '/systems/', message: 'Código comum não importa sistema de jogo.' }] }] },
+  },
+  {
+    files: ['src/systems/dnd5e/**'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [{ regex: '/daggerheart/', message: 'Um sistema de jogo não importa o outro.' }] }] },
+  },
+  {
+    files: ['src/systems/daggerheart/**'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [{ regex: '/dnd5e/', message: 'Um sistema de jogo não importa o outro.' }] }] },
+  },
+  {
     // Cópia idêntica nos três repos; não vale divergir só por causa de um regex de teste.
     files: ['scripts/sync-version.node-test.mjs'],
     rules: { 'no-regex-spaces': 'off' },

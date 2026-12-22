@@ -40,17 +40,17 @@ graph LR
 src/
 ├── index.js              settings + todos os Hooks; cria ApiClient e SyncManager no ready
 ├── sync-manager.js       o coração: overlay, aplicar draft remoto, filas, SSE
-├── data-mapper.js        ATTR_MAP e leitores de dados derivados do dnd5e
-├── draft-diff.js         buildPatch (PATCH) e allowlist
+├── game-system.js        trava de sistema do mundo e da ficha (FDD-170)
+├── systems/dnd5e/        só D&D: apply-*, class-hit-points, consume-hit-die, cached-spell, origin-link,
+│                         spell-classes, patch-paths e data-mapper.js: ATTR_MAP e leitores de dados derivados do dnd5e
+├── draft-diff.js         buildPatch (PATCH); os caminhos vêm de systems/dnd5e/patch-paths.js
 ├── api-client.js         HTTP + SSE com ticket
-├── apply-item-equip / apply-item-cast / apply-rest / apply-spell-slot   comandos vindos do site
-├── chat-roll.js, consume-hit-die.js     rolagem do site no chat e dado de vida
-├── class-hit-points.js   repara avanço de PV da classe (FDD-90)
+├── chat-roll.js          rolagem do site no chat
 ├── draft-selector.js, draft-link.js, first-link.js   vínculo Ator ↔ ficha
 ├── image-store.js, portrait.js          imagens por hash (FDD-71)
 ├── compendium-sync.js, compendium-sync-dialog.js    compêndio da mesa
 ├── legacy-migration.js, module-id.js    migração do id antigo runarcana-sync
-├── cached-spell.js, backend-url.js
+├── backend-url.js
 module.json (raiz)        manifesto publicado; src/module.json é resíduo
 vite.config.js            build lib ES -> dist/module.js
 ```
@@ -115,7 +115,7 @@ Todos os comandos só rodam no **GM ativo** (`game.users.activeGM`), para um ún
 1. **Debounce global.** `debounce` em `sync-manager.js:33` guarda um único `timeout` para todos os atores: duas fichas editadas dentro de 1 s se cancelam e só a última envia. Confirmado no código.
 2. **Docs desatualizadas.** README e AGENTS.md dizem que `actor.name` não sincroniza; o `ATTR_MAP` tem `name` bidirecional. O README também fala em PUT, mas o fluxo real é PATCH com fallback.
 3. **`DATA_CONTRACT_ACTIVITIES.md`** (em `docs/`) descreve preservação de activities que o código atual cobre só em parte (`sanitizeActivities`). O `sync-utils.js` morto foi removido.
-4. **PATCH vira PUT em silêncio** quando o overlay escreve campo fora da allowlist de `draft-diff.js`. Ao criar campo novo, atualizar a allowlist junto com `arthinfo-fichas-api/src/draft-patch.js`.
+4. **PATCH vira PUT em silêncio** quando o overlay escreve campo fora da allowlist de `systems/dnd5e/patch-paths.js`. Ao criar campo novo, atualizar a allowlist junto com `arthinfo-fichas-api/src/draft-patch.js`.
 5. **`src/module.json` é resíduo** (1.0.0, compat 11/12, `main`); não entra no build.
 6. **Cache de magia do dnd5e** (`flags.dnd5e.cachedFor`) é excluído nos dois sentidos (FDD-117).
 7. **`_applyRemoteDraft` só apaga itens locais que têm `sourceId`**; itens nativos do Foundry ficam.
@@ -135,9 +135,9 @@ Todos os comandos só rodam no **GM ativo** (`game.users.activeGM`), para um ún
 
 | Tarefa | Onde mexer |
 |---|---|
-| Novo campo sincronizado | `ATTR_MAP` em `data-mapper.js` (**decidir a direção**), overlay e pull em `sync-manager.js`, allowlist em `draft-diff.js` e na API |
-| Novo comando vindo do site | evento SSE em `api-client.js`, despacho em `startListening`, novo `apply-*.js` (só GM ativo) |
-| Valor calculado pelo dnd5e | leitor em `data-mapper.js` (`labels`/activity), campo one-way |
+| Novo campo sincronizado | `ATTR_MAP` em `systems/dnd5e/data-mapper.js` (**decidir a direção**), overlay e pull em `sync-manager.js`, allowlist em `draft-diff.js` e na API |
+| Novo comando vindo do site | evento SSE em `api-client.js`, despacho em `startListening`, novo `systems/dnd5e/apply-*.js` (só GM ativo) |
+| Valor calculado pelo dnd5e | leitor em `systems/dnd5e/data-mapper.js` (`labels`/activity), campo one-way |
 | Novo hook do Foundry | `index.js` (filtrar `userId`) |
 | Vínculo Ator ↔ ficha | `draft-selector.js`, `draft-link.js`, `first-link.js` |
 | Release | `scripts/sync-version.mjs --print`, `BACKEND_URL`, `module.json` da raiz |

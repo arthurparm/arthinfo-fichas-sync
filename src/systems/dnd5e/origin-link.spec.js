@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MODULE_ID } from './module-id.js';
+import { MODULE_ID } from '../../module-id.js';
 import {
   draftFeatIdsToLocalIds,
   forgetDeletedFeatIds,

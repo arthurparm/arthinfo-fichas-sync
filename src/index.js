@@ -11,10 +11,11 @@ import {
 } from './draft-link.js';
 import { SyncManager } from './sync-manager.js';
 import { runLegacyMigration } from './legacy-migration.js';
-import { isCachedSpell } from './cached-spell.js';
+import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
 import { MODULE_ID, clearFlag, readFlag } from './module-id.js';
 import { BACKEND_URL } from './backend-url.js';
 import { getStatusPanelClass } from './status-panel.js';
+import { worldBlockReason } from './game-system.js';
 import { startPresenceHeartbeat } from './presence-heartbeat.js';
 
 let apiClient = null;
@@ -25,7 +26,15 @@ function getStringSetting(key) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+// Mundo de um sistema que o módulo não sincroniza (FDD-170): avisa e diz que parou.
+function warnBlockedWorld() {
+  const reason = worldBlockReason();
+  if (reason) ui.notifications.warn(`Arthinfo Fichas: ${reason}`);
+  return Boolean(reason);
+}
+
 function openCompendiumSyncDialog() {
+  if (warnBlockedWorld()) return;
   const mesaKey = getStringSetting('mesaKey');
   if (!mesaKey) {
     ui.notifications.warn('Cole a chave da mesa nas configurações do módulo para sincronizar o compêndio.');
@@ -45,6 +54,7 @@ function openStatusPanel() {
     ui.notifications.warn('Arthinfo Fichas: o painel de status é só do mestre.');
     return;
   }
+  if (warnBlockedWorld()) return;
   const Panel = getStatusPanelClass(() => ({ apiClient, syncManager }));
   if (!statusPanel) statusPanel = new Panel();
   statusPanel.render({ force: true });
@@ -131,6 +141,7 @@ async function cleanupDuplicateDraftLinks() {
 // issue #13: startListening() já ignora uma segunda chamada se o stream do
 // Ator ainda está de pé).
 async function openDraftSelector(actor) {
+  if (warnBlockedWorld()) return;
   if (!getStringSetting('mesaKey')) {
     return ui.notifications.warn('Cole a chave da mesa nas configurações do módulo');
   }
@@ -221,6 +232,12 @@ Hooks.once('ready', async () => {
 
   if (!mesaKey) {
     console.warn('Arthinfo Fichas | Chave da mesa não configurada nas configurações do módulo.');
+    return;
+  }
+
+  // Sem apiClient e syncManager, nenhum gancho abaixo lê ou escreve ficha.
+  if (warnBlockedWorld()) {
+    console.warn(`Arthinfo Fichas | Sincronização desligada: ${worldBlockReason()}`);
     return;
   }
 
