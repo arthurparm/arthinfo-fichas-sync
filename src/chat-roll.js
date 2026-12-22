@@ -95,6 +95,12 @@ function buildEvaluatedRoll(roll) {
   return foundryRoll;
 }
 
+// Rolagem "só para o mestre": vai como sussurro. Quem publica é o mestre, então os
+// donos do Ator entram na lista para o jogador ver a própria rolagem no chat.
+function privateRecipients(actor) {
+  return (game.users?.filter((user) => user.isGM || actor.testUserPermission(user, 'OWNER')) ?? []).map((user) => user.id);
+}
+
 /** Devolve true se este cliente publicou a mensagem. `detail` entra depois do nome da rolagem. */
 export async function postSiteRollToChat(actor, roll, { detail = '' } = {}) {
   if (!actor || !roll?.id) return false;
@@ -109,6 +115,8 @@ export async function postSiteRollToChat(actor, roll, { detail = '' } = {}) {
   const flags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind } };
   const speaker = typeof ChatMessage.getSpeaker === 'function' ? ChatMessage.getSpeaker({ actor }) : { alias: actor.name };
 
+  const audience = roll.private === true ? { whisper: privateRecipients(actor) } : {};
+
   const content = `<div class="dice-roll"><div class="dice-result"><h4 class="dice-total">${escapeChatHtml(Number(roll.total) || 0)}</h4><div class="dice-formula">${escapeChatHtml(formulaFor(roll))}</div></div></div>`;
 
   try {
@@ -121,7 +129,11 @@ export async function postSiteRollToChat(actor, roll, { detail = '' } = {}) {
 
     if (foundryRoll && typeof foundryRoll.toMessage === 'function') {
       try {
-        await foundryRoll.toMessage({ speaker, flavor, flags });
+        await foundryRoll.toMessage(
+          { speaker, flavor, flags, ...audience },
+          // Sem isto o Foundry aplica o modo do chat do mestre e apaga o sussurro.
+          audience.whisper ? { messageMode: 'gm' } : {},
+        );
         return true;
       } catch (error) {
         // dnd5e D20Roll/toMessage recusa Die genérico em teste de atributo,
@@ -130,7 +142,7 @@ export async function postSiteRollToChat(actor, roll, { detail = '' } = {}) {
       }
     }
 
-    await ChatMessage.create({ speaker, flavor, flags, content });
+    await ChatMessage.create({ speaker, flavor, flags, content, ...audience });
     return true;
   } catch (error) {
     console.error('Arthinfo Fichas | Falha ao publicar rolagem no chat:', error);

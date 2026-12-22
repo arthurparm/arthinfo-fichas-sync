@@ -274,6 +274,24 @@ describe('rolagem no chat', () => {
     expect(ui.resources.updateFear).not.toHaveBeenCalled();
   });
 
+  it('rolagem só para o mestre vai sussurrada para mestres e donos', async () => {
+    withFear(false);
+    const before = game.users;
+    const users = [{ id: 'gm', isGM: true }, { id: 'dono' }, { id: 'outro' }];
+    game.users = Object.assign(users, { activeGM: before.activeGM });
+    const actor = Object.assign(makeActor(), { testUserPermission: (user) => user.id === 'dono' });
+    await postDaggerheartRoll(actor, { ...roll, private: true });
+    game.users = before;
+    expect(ChatMessage.create.mock.calls[0][0].whisper).toEqual(['gm', 'dono']);
+  });
+
+  it('dados de tamanhos diferentes mostram a conta certa', async () => {
+    withFear(false);
+    await postDaggerheartRoll(makeActor(), { ...roll, dieSize: 0, formula: '1d10 + 1d12 + 2' });
+    expect(ChatMessage.create.mock.calls[0][0].content).toContain('1d10 + 1d12 + 2');
+    expect(ChatMessage.create.mock.calls[0][0].whisper).toBeUndefined();
+  });
+
   it('rolagem já publicada não soma Medo de novo', async () => {
     withFear(true);
     game.messages.contents = [{ getFlag: (_s, key) => (key === 'rollId' ? 'r1' : undefined), flags: { 'arthinfo-fichas-sync': { rollId: 'r1' } } }];
