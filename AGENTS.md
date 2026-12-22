@@ -27,7 +27,12 @@ migração de flags/configurações de mundos que já usavam o módulo antigo. E
   campos mapeados antes de mandar pro backend. Quais campos entram no
   sync se conferem aqui — não assumir `actor.name` nem qualquer outro
   campo sem ler o mapper.
-- `src/data-mapper.js` — `ATTR_MAP` (de/para Foundry ↔ site) e
+- `src/systems/dnd5e/` — tudo que lê ou escreve campo do D&D (mapa de campos,
+  PV, descanso, slots, magias). O resto de `src/` não conhece sistema; só
+  `index.js`, `sync-manager.js` e `compendium-sync.js` fazem a ligação (o
+  ESLint barra os outros). `src/game-system.js` trava mundo e ficha de
+  sistemas diferentes (FDD-170).
+- `src/systems/dnd5e/data-mapper.js` — `ATTR_MAP` (de/para Foundry ↔ site) e
   `ONE_WAY_FOUNDRY_TO_SITE` (campos que só vão de Foundry pro site, nunca
   voltam — ver comentário no arquivo sobre o motivo de `hp.max` estar
   aqui). Ao adicionar um campo novo ao mapa, decidir explicitamente a

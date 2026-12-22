@@ -77,7 +77,7 @@ sua mesa — nunca o catálogo público. Não dá para desfazer; só sincronizan
   incluindo a lógica de preservar `system.activities` (ver
   [`src/sync-manager.js`](src/sync-manager.js)).
 - Alguns campos são sincronizados **numa direção só** (ex: `hp.max`, só
-  Foundry → site) — ver `ONE_WAY_FOUNDRY_TO_SITE` em `src/data-mapper.js`
+  Foundry → site) — ver `ONE_WAY_FOUNDRY_TO_SITE` em `src/systems/dnd5e/data-mapper.js`
   e o `AGENTS.md` deste repo antes de "corrigir" uma sincronização que
   parece faltar num sentido.
 
