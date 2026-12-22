@@ -8,6 +8,22 @@
 // aberto. No pagehide, quem sai só manda "offline" se não restar outro GM.
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 
+// Recusa da API (chave ou rota) não some sozinha na maioria das vezes, então
+// espaçamos as tentativas para não sujar o console; mas nunca paramos: uma recusa
+// passageira deixaria o site em "Foundry offline" até alguém recarregar o mundo.
+const REFUSED_STATUSES = new Set([401, 403, 404]);
+// 10 intervalos = 5 min entre tentativas.
+const MAX_INTERVALS_BETWEEN_TRIES = 10;
+
+/**
+ * Quantos intervalos esperar após N recusas seguidas: 1, 2, 4, 8, 10. A primeira
+ * nova tentativa vem no intervalo normal porque a API dá o Foundry como offline
+ * após 90s sem sinal: uma recusa isolada não pode chegar lá.
+ */
+function intervalsUntilRetry(refusals) {
+  return Math.min(2 ** (refusals - 1), MAX_INTERVALS_BETWEEN_TRIES);
+}
+
 /**
  * @param {{ postFoundryPresence: (state: 'online'|'offline', options?: object) => Promise<unknown> }} apiClient
  * @param {{ isActiveGM: () => boolean, otherGmActive: () => boolean,
@@ -26,6 +42,8 @@ export function startPresenceHeartbeat(apiClient, deps) {
 
   let stopped = false;
   let timer = null;
+  let refusals = 0;
+  let ticksToSkip = 0;
   const stop = () => {
     stopped = true;
     if (timer !== null) clearIntervalFn(timer);
@@ -33,12 +51,22 @@ export function startPresenceHeartbeat(apiClient, deps) {
 
   const beat = () => {
     if (stopped || !isActiveGM()) return;
-    Promise.resolve(apiClient.postFoundryPresence('online')).catch((error) => {
-      // Rota ausente (API sem o deploy) ou chave revogada: insistir só suja o
-      // console a cada 30s. O módulo recarrega e tenta de novo.
-      if (error?.status === 404 || error?.status === 403 || error?.status === 401) stop();
-      onError(error);
-    });
+    if (ticksToSkip > 0) {
+      ticksToSkip -= 1;
+      return;
+    }
+    Promise.resolve(apiClient.postFoundryPresence('online')).then(
+      () => {
+        refusals = 0;
+        ticksToSkip = 0;
+      },
+      (error) => {
+        // Rede fora ou 5xx: segue no intervalo normal.
+        refusals = REFUSED_STATUSES.has(error?.status) ? refusals + 1 : 0;
+        ticksToSkip = refusals > 0 ? intervalsUntilRetry(refusals) - 1 : 0;
+        onError(error);
+      },
+    );
   };
 
   beat();
