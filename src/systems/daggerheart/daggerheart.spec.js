@@ -265,6 +265,15 @@ describe('rolagem no chat', () => {
     expect(ui.resources.updateFear).toHaveBeenLastCalledWith(3);
   });
 
+  it('teste de reação não gera Medo, e o que entrou no total aparece', async () => {
+    withFear(true);
+    await postDaggerheartRoll(makeActor(), { ...roll, reaction: true, note: 'vantagem +4' });
+    const { flavor } = ChatMessage.create.mock.calls[0][0];
+    expect(flavor).toContain('Esperança 3, Medo 9. Inclui vantagem +4');
+    expect(flavor).not.toContain('com Medo');
+    expect(ui.resources.updateFear).not.toHaveBeenCalled();
+  });
+
   it('rolagem já publicada não soma Medo de novo', async () => {
     withFear(true);
     game.messages.contents = [{ getFlag: (_s, key) => (key === 'rollId' ? 'r1' : undefined), flags: { 'arthinfo-fichas-sync': { rollId: 'r1' } } }];

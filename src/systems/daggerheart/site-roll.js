@@ -27,10 +27,16 @@ async function changeFear(amount) {
 export async function postDaggerheartRoll(actor, roll) {
   const duality = roll?.kind === 'duality' && Array.isArray(roll.dice);
   const detail = duality
-    ? `Esperança ${roll.dice[0]}, Medo ${roll.dice[1]}: ${outcome(roll.dice)}${roll.flipOf ? ' (trocada)' : ''}`
+    ? [
+        `Esperança ${roll.dice[0]}, Medo ${roll.dice[1]}`,
+        ...(roll.reaction && roll.dice[0] !== roll.dice[1] ? [] : [`: ${outcome(roll.dice)}`]),
+        ...(roll.flipOf ? [' (trocada)'] : []),
+        ...(roll.note ? [`. Inclui ${roll.note}`] : []),
+      ].join('')
     : '';
   const posted = await postSiteRollToChat(actor, roll, { detail });
-  if (!posted || !duality) return;
+  // Teste de reação não gera Medo.
+  if (!posted || !duality || roll.reaction) return;
   try {
     if (roll.flipOf) await changeFear(-1);
     else if (roll.dice[1] > roll.dice[0]) await changeFear(1);
