@@ -147,16 +147,22 @@ function appliedSummary(message) {
 }
 
 /** Cartões que o sistema publica como mensagem comum: a marca é a classe do modelo dele. */
+const deathImage = (title) =>
+  Object.values(CONFIG.DH?.GENERAL?.deathMoves ?? {}).find(({ name }) => game.i18n.localize(name) === title)?.img;
+
 function systemCard(message) {
+  // Pedido pela ficha: o id é como ela sabe que a resposta chegou.
+  const deathId = readFlag(message, 'deathId');
   const body = parse(message.content);
   if (body.querySelector('.death-move')) {
     return {
-      kind: 'death', title: textOf(body.querySelector('.title')), text: plainText(body.querySelector('.result')?.innerHTML), rolls: [],
+      kind: 'death', itemImg: deathImage(textOf(body.querySelector('.title'))), title: textOf(body.querySelector('.title')), text: plainText(body.querySelector('.result')?.innerHTML), rolls: [],
+      ...(deathId ? { rollId: deathId } : {}),
     };
   }
+  if (deathId) return { kind: 'death', itemImg: deathImage(visibleText(message.flavor)), title: visibleText(message.flavor), text: visibleText(message.content), rolls: [], rollId: deathId };
   const moves = textsOf(body, '.downtime-move .title');
   if (!moves.length) return null;
-  // Pedido pela ficha: o id é como ela sabe que o descanso chegou.
   const rollId = readFlag(message, 'restId') || undefined;
   return defined({ kind: 'downtime', title: visibleText(message.title) || 'Descanso', text: '', rolls: [], moves, rollId });
 }
@@ -196,9 +202,9 @@ function olderSiteRoll(message, roll) {
   return { kind: 'damage', title: text, rolls: [{ ...roll, role: 'damage' }] };
 }
 
-function dualityDice(hope, fear, reaction) {
+function dualityDice(hope, fear, reaction, critical = false) {
   if (!Number.isFinite(hope) || !Number.isFinite(fear)) return {};
-  const outcome = hope === fear ? 'critical' : reaction ? null : hope > fear ? 'hope' : 'fear';
+  const outcome = critical || hope === fear ? 'critical' : reaction ? null : hope > fear ? 'hope' : 'fear';
   return { hope, fear, ...(outcome ? { outcome } : {}) };
 }
 
@@ -217,7 +223,7 @@ function siteRoll(message) {
   if (kind === 'damage') Object.assign(roll, { role: 'damage', label: damageLabel(readFlag(message, 'damageTypes')) });
   else if (kind === 'rest' || kind === 'recover') {
     Object.assign(roll, { role: 'resource', recovers: true }, source.recovers ? { resource: source.recovers, label: resourceLabel(source.recovers) } : {});
-  } else Object.assign(roll, dualityDice(hope, fear, reaction));
+  } else Object.assign(roll, dualityDice(hope, fear, reaction, readFlag(message, 'critical') === true));
   return defined({
     ...ids,
     kind,

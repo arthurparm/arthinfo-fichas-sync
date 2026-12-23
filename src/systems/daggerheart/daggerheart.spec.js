@@ -115,6 +115,25 @@ beforeEach(() => {
 describe('leitura do Ator', () => {
   const read = (actor) => readDaggerheartSheet(actor, (path) => path);
 
+  it('Sacrifício Glorioso: avisa do crítico garantido e mostra o efeito', () => {
+    const actor = makeActor();
+    expect(read(actor).guaranteedCritical).toBeUndefined();
+    const effect = { id: 'g', name: 'Sacrifício Glorioso', img: '', statuses: new Set(), isSuppressed: false, disabled: false, system: { changes: [{ key: 'system.rules.roll.guaranteedCritical', value: 1 }] } };
+    actor.appliedEffects = [effect];
+    actor.system.scars = 2;
+    expect(read(actor)).toMatchObject({ guaranteedCritical: true, scars: 2 });
+  });
+
+  it('carta com teste de conjuração vira um teste dela, com o atributo da subclasse', () => {
+    const actor = makeActor();
+    const cast = { roll: { type: 'spellcast', trait: null, bonus: 0 }, range: 'melee', damage: { main: { value: formula('@profd8 + 2') } }, getRollData: () => ({ prof: 1 }) };
+    actor.items.push(item('raio', 'domainCard', 'Raio Luminoso', { domain: 'codice', type: 'spell', level: 1, recallCost: 1, actions: new Map([['a', cast]]) }));
+    actor.system.resolveTrait = (trait) => (trait === 'spellcast' ? null : trait);
+    expect(read(actor).attacks.some(({ id }) => id === 'raio')).toBe(false);
+    actor.system.resolveTrait = (trait) => (trait === 'spellcast' ? 'agility' : trait);
+    expect(read(actor).attacks.find(({ id }) => id === 'raio')).toMatchObject({ name: 'Raio Luminoso', trait: 'agility', bonus: 2, damage: '1d8 + 2', cast: true });
+  });
+
   it('efeito ativo entra no ataque e no dano só da arma dele', () => {
     const actor = makeActor();
     class Effect {
@@ -314,6 +333,15 @@ describe('rolagem no chat', () => {
     expect(ui.resources.updateFear).toHaveBeenLastCalledWith(5);
     await postDaggerheartRoll(makeActor(), { ...roll, id: 'r1:flip', dice: [9, 3], flipOf: 'r1' });
     expect(ui.resources.updateFear).toHaveBeenLastCalledWith(3);
+  });
+
+  it('crítico garantido não gera Medo e sai como crítico', async () => {
+    withFear(true);
+    await postDaggerheartRoll(makeActor(), { ...roll, critical: true });
+    const { flavor, flags } = ChatMessage.create.mock.calls[0][0];
+    expect(flavor).toContain('Esperança 3, Medo 9: crítico');
+    expect(flags['arthinfo-fichas-sync'].critical).toBe(true);
+    expect(ui.resources.updateFear).not.toHaveBeenCalled();
   });
 
   it('com o Medo no máximo, a troca não tira um Medo que não entrou', async () => {

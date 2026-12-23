@@ -126,7 +126,9 @@ const withBonuses = (formula, bonuses) =>
 
 function attackEntry(actor, source, id, name, img, imgOf) {
   const { system } = actor;
-  const trait = system.resolveTrait?.(source.roll?.trait) ?? source.roll?.trait ?? null;
+  // Ação de conjuração não traz o atributo: é o da subclasse.
+  const asked = source.roll?.type === 'spellcast' ? 'spellcast' : source.roll?.trait;
+  const trait = system.resolveTrait?.(asked) ?? source.roll?.trait ?? null;
   const main = source.damage?.main;
   const damage = main ? resolvedFormula(main.value, source.getRollData?.() ?? {}) : '';
   // O bônus escrito no ataque (roll.bonus) o sistema só soma para adversário e companheiro.
@@ -142,6 +144,13 @@ function attackEntry(actor, source, id, name, img, imgOf) {
   };
 }
 
+const CAST_ROLLS = new Set(['spellcast', 'trait', 'attack']);
+
+/** O teste que uma carta ou habilidade pede. Com vários, o primeiro. */
+export const castAction = (item) =>
+  item && (item.type === 'domainCard' || item.type === 'feature')
+    ? values(item.system.actions).find((action) => CAST_ROLLS.has(action.roll?.type)) : undefined;
+
 function readAttacks(actor, imgOf) {
   const { system } = actor;
   const attacks = itemsOf(actor)
@@ -150,7 +159,12 @@ function readAttacks(actor, imgOf) {
   if (system.usesUnarmed && system.attack) {
     attacks.push(attackEntry(actor, system.attack, 'unarmed', localize(system.attack.name), system.attack.img, imgOf));
   }
-  return attacks;
+  const casts = itemsOf(actor).flatMap((item) => {
+    const action = castAction(item);
+    return action ? [{ ...attackEntry(actor, action, item.id, item.name, item.img, imgOf), cast: true }] : [];
+  });
+  // Sem subclasse que conjure não há atributo para rolar.
+  return [...attacks, ...casts.filter(({ trait }) => trait)];
 }
 
 function readFeatures(actor, names, imgOf) {
@@ -232,12 +246,15 @@ function readInventory(actor, imgOf) {
     });
 }
 
+const GUARANTEED_CRITICAL = 'system.rules.roll.guaranteedCritical';
+const givesCritical = (effect) => [...(effect.system?.changes ?? [])].some(({ key }) => key === GUARANTEED_CRITICAL);
+
 // Só o que muda o personagem agora. Efeito passivo de carta e de armadura já está
 // nos números, e encheria a aba de linhas que ninguém precisa ler.
 function readEffects(actor, imgOf) {
   const effects = typeof actor.allApplicableEffects === 'function' ? [...actor.allApplicableEffects()] : [];
   return effects
-    .filter((effect) => !effect.disabled && !effect.isSuppressed && (effect.isTemporary || effect.statuses?.size > 0))
+    .filter((effect) => !effect.disabled && !effect.isSuppressed && (effect.isTemporary || effect.statuses?.size > 0 || givesCritical(effect)))
     .map((effect) => ({ id: effect.id, name: effect.name, img: imgOf(effect.img), text: plainText(effect.description) }));
 }
 
@@ -264,6 +281,9 @@ export function readDaggerheartSheet(actor, imgOf) {
     community: names.community,
     domains: [...(system.domains ?? [])].map((id) => ({ id, label: domainLabel(id), img: imgOf(domainOf(id)?.src) })),
     traits: Object.fromEntries(TRAITS.map((key) => [key, int(system.traits?.[key]?.value)])),
+    // Sacrifício Glorioso: todo teste é crítico, seja qual for o dado.
+    ...([...(actor.appliedEffects ?? [])].some(givesCritical) ? { guaranteedCritical: true } : {}),
+    scars: int(system.scars),
     rollBonus: int(system.bonuses?.roll?.bonus),
     evasion: int(system.evasion),
     proficiency: int(system.proficiency),

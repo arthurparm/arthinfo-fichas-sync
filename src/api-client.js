@@ -19,7 +19,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const BATCH_TIMEOUT_MS = 60_000;
 const READ_RETRIES = 1;
 // Comandos do site que chegam como evento SSE nomeado, não como atualização de ficha.
-const NAMED_STREAM_EVENTS = ['roll', 'item-equip', 'item-cast', 'rest', 'spell-slot', 'item-command'];
+const NAMED_STREAM_EVENTS = ['roll', 'item-equip', 'item-cast', 'rest', 'death-move', 'spell-slot', 'item-command'];
 
 // Erro de uma escrita de ficha (PUT/PATCH): 409 leva a ficha atual do servidor
 // em `current`; quando a API manda, `code` separa "ficha apagada" de "API antiga".

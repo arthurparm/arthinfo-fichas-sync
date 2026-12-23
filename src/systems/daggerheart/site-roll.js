@@ -3,9 +3,10 @@
 // site, e a do sistema faria isso de novo.
 import { postSiteRollToChat } from '../../chat-roll.js';
 import { readFlag } from '../../module-id.js';
+import { castAction } from './sheet-mapper.js';
 
-function outcome([hope, fear] = []) {
-  if (hope === fear) return 'crítico';
+function outcome([hope, fear], critical) {
+  if (critical || hope === fear) return 'crítico';
   return hope > fear ? 'com Esperança' : 'com Medo';
 }
 
@@ -35,7 +36,7 @@ function sourceFlags(actor, { source }) {
   if (!source) return {};
   if (source.action !== 'attack' && source.action !== 'damage') return { source };
   const item = actor.items?.get?.(source.id);
-  const attack = item?.system?.attack ?? (source.id === 'unarmed' ? actor.system?.attack : null);
+  const attack = item?.system?.attack ?? castAction(item) ?? (source.id === 'unarmed' ? actor.system?.attack : null);
   const itemImg = item?.img ?? attack?.img;
   return {
     source,
@@ -46,19 +47,21 @@ function sourceFlags(actor, { source }) {
 
 export async function postDaggerheartRoll(actor, roll) {
   const duality = roll?.kind === 'duality' && Array.isArray(roll.dice);
+  const critical = duality && (roll.critical === true || roll.dice[0] === roll.dice[1]);
   const detail = duality
     ? [
         `Esperança ${roll.dice[0]}, Medo ${roll.dice[1]}`,
-        ...(roll.reaction && roll.dice[0] !== roll.dice[1] ? [] : [`: ${outcome(roll.dice)}`]),
+        ...(roll.reaction && !critical ? [] : [`: ${outcome(roll.dice, critical)}`]),
         ...(roll.flipOf ? [' (trocada)'] : []),
         ...(roll.note ? [`. Inclui ${roll.note}`] : []),
       ].join('')
     : '';
-  const generatesFear = duality && !roll.reaction && !roll.flipOf && roll.dice[1] > roll.dice[0];
+  const generatesFear = duality && !critical && !roll.reaction && !roll.flipOf && roll.dice[1] > roll.dice[0];
   // O chat da ficha monta a rolagem por estas flags, sem ler o texto da mensagem.
   const flags = {
     ...sourceFlags(actor, roll),
     ...(duality ? { dice: roll.dice.slice(0, 2), label: roll.label, reaction: roll.reaction === true } : {}),
+    ...(roll.critical === true ? { critical: true } : {}),
     ...(roll.note ? { note: roll.note } : {}),
     ...(roll.flipOf ? { flipOf: roll.flipOf } : {}),
     ...(generatesFear && automatesFear() ? { fearAdded: currentFear() < maxFear() } : {}),

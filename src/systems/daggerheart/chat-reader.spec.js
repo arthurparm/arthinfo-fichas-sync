@@ -81,6 +81,11 @@ describe('rolagem feita na ficha', () => {
     expect(flip).toMatchObject({ rollId: 'r1:flip', flipOf: 'r1', rolls: [{ outcome: 'hope' }] });
   });
 
+  it('crítico garantido é crítico mesmo com dados diferentes', async () => {
+    const read = readDaggerheartMessage(await published(kirito, { ...dice, id: 'r1', critical: true, source: { action: 'attack', id: 'esp', name: 'Espada', critical: true } }));
+    expect(read.rolls[0]).toMatchObject({ hope: 2, fear: 5, outcome: 'critical' });
+  });
+
   it('descanso e item dizem o que recuperam', async () => {
     const rest = readDaggerheartMessage(await published(kirito, { id: 'r1', kind: 'heal', label: 'x', total: 3, formula: '1d4 + 1', source: { action: 'rest', name: 'Descanso', recovers: 'stress' } }));
     expect(rest).toMatchObject({ kind: 'rest', title: 'Descanso', rolls: [{ total: 3, role: 'resource', resource: 'stress', label: 'Fadiga', recovers: true }] });

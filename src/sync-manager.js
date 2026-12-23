@@ -466,6 +466,10 @@ export class SyncManager {
             await (adapter?.rest ?? applyRest)(actor, message.rest);
             return;
           }
+          if (message.deathMove) {
+            await adapter?.deathMove?.(actor, message.deathMove);
+            return;
+          }
           if (message.spellSlot) {
             await applySpellSlot(actor, message.spellSlot);
             return;
@@ -822,6 +826,7 @@ export class SyncManager {
     if (!draftId) return;
     if (isDraftClaimedByAnotherActor(actor, draftId)) return;
 
+    worldAdapter()?.actorUpdated?.(actor)?.catch((error) => console.warn('Arthinfo Fichas | Falha ao atualizar o Ator:', error));
     this.status.markPending(actor.id, 'actor');
     this.debouncedActorUpdate(actor, draftId);
   }
