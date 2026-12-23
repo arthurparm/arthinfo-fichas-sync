@@ -43,11 +43,17 @@ export function plainText(html) {
 
 // Muita habilidade não tem o custo cadastrado na ação, só escrito no texto
 // ("você pode marcar 2 Pontos de Fadiga", "gastar 1 PF", "gaste uma Esperança").
-const TEXT_COST = /(marcar|marque|gastar|gaste)\s+(\d+|uma?|dois|duas|três)\s+(?:pontos?\s+de\s+)?(fadiga|pf|estresse|esperança)/i;
+const TEXT_COST = /(marcar|marque|gastar|gaste)\s+(\d+|uma?|dois|duas|três)\s+(?:pontos?\s+de\s+)?(fadiga|pf|estresse|esperança)/gi;
+// "o alvo deve marcar 1 de Fadiga": quem paga é o alvo, não o personagem.
+const PAID_BY_OTHER = /\b(?:alvos?|inimig[oa]s?|advers[áa]ri[oa]s?|criaturas?|el[ea]s?)\b[^.,;:!?\n]*$|\b(?:deve|devem|precisa|precisam)\s*$/i;
+const PAID_BY_SELF = /\bvocê\b[^.,;:!?\n]*$/i;
 const NUMBER_WORDS = { um: 1, uma: 1, dois: 2, duas: 2, três: 3 };
 
 function costFromText(text) {
-  const match = TEXT_COST.exec(text);
+  const match = [...text.matchAll(TEXT_COST)].find(({ index }) => {
+    const before = text.slice(0, index);
+    return PAID_BY_SELF.test(before) || !PAID_BY_OTHER.test(before);
+  });
   if (!match) return [];
   const amount = NUMBER_WORDS[match[2].toLowerCase()] ?? Number(match[2]);
   return amount > 0 ? [{ key: match[3].toLowerCase() === 'esperança' ? 'hope' : 'stress', value: amount }] : [];
@@ -66,20 +72,73 @@ function costOf(item, text) {
 function resolvedFormula(value, rollData) {
   const formula = value?.getFormula?.();
   if (!formula) return '';
-  return String(Roll.replaceFormulaData(String(formula), rollData)).trim();
+  return simpleFormula(String(Roll.replaceFormulaData(String(formula), rollData)).trim());
 }
 
-function attackEntry(source, id, name, img, system, imgOf) {
+const DICE_FREE = /\(([\d\s+\-*/.]+)\)/;
+
+/**
+ * O servidor só soma dados e números. O que é conta pronta vira número aqui:
+ * "(1 + 2)d8 + 2 * 3" -> "3d8 + 6". O que depender do dado (kh, x) fica como está.
+ */
+export function simpleFormula(formula) {
+  const calc = (text) => {
+    try {
+      const value = Math.floor(Roll.safeEval(text));
+      return Number.isFinite(value) ? String(value) : null;
+    } catch {
+      return null;
+    }
+  };
+  let text = formula;
+  for (let match = DICE_FREE.exec(text); match; match = DICE_FREE.exec(text)) {
+    const value = calc(match[1]);
+    if (value === null) return formula;
+    text = text.replace(match[0], value);
+  }
+  text = text.replace(/(?<![\w.])\d+(?:\s*[*/]\s*\d+)+(?![\w.])/g, (product) => calc(product) ?? product);
+  return text.replace(/\+\s*-/g, '- ').replace(/-\s*-/g, '+ ');
+}
+
+/**
+ * Bônus que os efeitos ativos dão a esta rolagem, com a condição de cada efeito
+ * ("só com esta arma") conferida pelo próprio sistema. É o que a janela do Foundry
+ * já traz marcado.
+ */
+function effectBonuses(actor, action, path) {
+  const effects = actor.allApplicableEffects?.({ noTransferArmor: true, noSelfArmor: true }) ?? [];
+  const rollData = action.getRollData?.() ?? {};
+  const bonuses = [];
+  for (const effect of effects) {
+    if (effect.disabled || effect.isSuppressed) continue;
+    if (effect.system?.testConditionals?.(rollData, { phase: 'roll' }) === false) continue;
+    for (const change of effect.system?.changes ?? []) {
+      if (!change.key?.includes(path) || !['add', 'subtract'].includes(change.type)) continue;
+      const value = String(effect.constructor.getChangeValue?.(actor, change, effect) ?? change.value).trim();
+      if (value && value !== '0') bonuses.push(change.type === 'add' ? value : `-${value}`);
+    }
+  }
+  return bonuses;
+}
+
+const withBonuses = (formula, bonuses) =>
+  formula && simpleFormula([formula, ...bonuses].join(' + '));
+
+function attackEntry(actor, source, id, name, img, imgOf) {
+  const { system } = actor;
   const trait = system.resolveTrait?.(source.roll?.trait) ?? source.roll?.trait ?? null;
   const main = source.damage?.main;
+  const damage = main ? resolvedFormula(main.value, source.getRollData?.() ?? {}) : '';
+  // O bônus escrito no ataque (roll.bonus) o sistema só soma para adversário e companheiro.
+  const rollBonus = effectBonuses(actor, source, 'system.bonuses.roll').reduce((sum, value) => sum + int(value), 0);
   return {
     id,
     name,
     img: imgOf(img),
     trait: TRAITS.includes(trait) ? trait : null,
     range: localize(CONFIG.DH?.GENERAL?.range?.[source.range]?.label),
-    bonus: int(system.traits?.[trait]?.value) + int(source.roll?.bonus) + int(system.bonuses?.roll?.bonus),
-    damage: main ? resolvedFormula(main.value, source.getRollData?.() ?? {}) : '',
+    bonus: int(system.traits?.[trait]?.value) + rollBonus,
+    damage: withBonuses(damage, effectBonuses(actor, source, 'system.bonuses.damage')),
   };
 }
 
@@ -87,9 +146,9 @@ function readAttacks(actor, imgOf) {
   const { system } = actor;
   const attacks = itemsOf(actor)
     .filter((item) => item.type === 'weapon' && item.system.equipped)
-    .map((item) => attackEntry(item.system.attack, item.id, item.name, item.img, system, imgOf));
+    .map((item) => attackEntry(actor, item.system.attack, item.id, item.name, item.img, imgOf));
   if (system.usesUnarmed && system.attack) {
-    attacks.push(attackEntry(system.attack, 'unarmed', localize(system.attack.name), system.attack.img, system, imgOf));
+    attacks.push(attackEntry(actor, system.attack, 'unarmed', localize(system.attack.name), system.attack.img, imgOf));
   }
   return attacks;
 }
@@ -182,6 +241,12 @@ function readEffects(actor, imgOf) {
     .map((effect) => ({ id: effect.id, name: effect.name, img: imgOf(effect.img), text: plainText(effect.description) }));
 }
 
+/** Quantas cartas cabem na mão. null: o mundo não tem limite (0 na configuração). */
+function readLoadout(system) {
+  const world = Number(game.system?.settings?.homebrew?.maxLoadout);
+  return world > 0 && Number.isFinite(world) ? Math.trunc(world) + int(system.bonuses?.maxLoadout) : null;
+}
+
 export function readDaggerheartSheet(actor, imgOf) {
   const { system } = actor;
   const names = {
@@ -204,7 +269,12 @@ export function readDaggerheartSheet(actor, imgOf) {
     proficiency: int(system.proficiency),
     thresholds: { major: int(system.damageThresholds?.major), severe: int(system.damageThresholds?.severe) },
     max: Object.fromEntries(MARKS.map((key) => [key, int(system.resources?.[key]?.max)])),
-    loadout: int(game.system?.settings?.homebrew?.maxLoadout) + int(system.bonuses?.maxLoadout),
+    // Dados que o personagem usa no lugar do d12.
+    dice: {
+      hope: int(system.rules?.dualityRoll?.defaultHopeDice) || 12,
+      fear: int(system.rules?.dualityRoll?.defaultFearDice) || 12,
+    },
+    loadout: readLoadout(system),
     gold: Object.fromEntries(['coins', 'handfuls', 'bags', 'chests'].map((key) => [key, int(system.gold?.[key])])),
     experiences: Object.entries(system.experiences ?? {}).map(([id, entry]) => ({
       id,

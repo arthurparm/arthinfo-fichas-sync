@@ -129,7 +129,10 @@ function targetName(id, name) {
 function appliedSummary(message) {
   const updates = message.flags?.daggerheart?.resourcesUpdates;
   if (Array.isArray(updates)) {
-    const changes = updates.flatMap(({ token, updates: list }) =>
+    // O mestre desfez no Foundry: não vale mais.
+    const valid = updates.filter(({ token }) => !token?.reverted);
+    if (updates.length && !valid.length) return { kind: 'applied', title: 'Desfeito pelo mestre', text: '', rolls: [], changes: [] };
+    const changes = valid.flatMap(({ token, updates: list }) =>
       (Array.isArray(list) ? list : [])
         .filter((update) => !update.itemId && Number.isFinite(update.value) && update.value !== 0)
         .map(({ key, value }) => ({ target: targetName(token?.id, token?.name), resource: key, label: resourceLabel(key), amount: value })));

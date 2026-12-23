@@ -569,7 +569,8 @@ export class SyncManager {
       }
       // Os ganchos ficam mudos durante a aplicação: o que o sistema mudou por conta
       // própria (ex.: condição ao encher a Fadiga) sai agora. Sem diferença, nada é enviado.
-      if (worldAdapter()) this.handleActorUpdate(actor);
+      // Só o GM ativo: no outro o Ator ainda não recebeu a mudança e pareceria tê-la desfeito.
+      if (worldAdapter() && game.user?.id === game.users?.activeGM?.id) this.handleActorUpdate(actor);
     });
     const tail = run.catch((error) => {
       console.error(`Arthinfo Fichas | Falha ao aplicar a ficha do site em ${actor.name}:`, error);

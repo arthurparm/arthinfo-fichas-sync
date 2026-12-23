@@ -294,8 +294,18 @@ for (const hook of ['createChatMessage', 'updateChatMessage', 'deleteChatMessage
   Hooks.on(hook, () => chatFeed?.publish());
 }
 
+// Quem envia a mudança de um Ator é o cliente que a fez. Jogador não tem sincronizador:
+// a dele quem envia é o GM ativo, senão ela fica só no Foundry e a ficha do site a
+// desfaz na próxima carga. Por enquanto só no Daggerheart, onde foi testado.
+function sendsChangesOf(userId) {
+  if (!syncManager) return false;
+  if (userId === game.user.id) return true;
+  const fromPlayer = game.users.get(userId)?.isGM === false;
+  return Boolean(worldAdapter()) && fromPlayer && game.user.id === game.users.activeGM?.id;
+}
+
 Hooks.on('updateActor', (actor, changes, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   syncManager.handleActorUpdate(actor, changes);
 });
 
@@ -338,17 +348,17 @@ Hooks.on('deleteActor', (actor, options, userId) => {
 });
 
 Hooks.on('createItem', (item, options, userId) => {
-  if (userId !== game.user.id || !syncManager || !item.parent || isCachedSpell(item)) return;
+  if (!sendsChangesOf(userId) || !item.parent || isCachedSpell(item)) return;
   syncManager.handleItemUpdate(item.parent);
 });
 
 Hooks.on('updateItem', (item, changes, options, userId) => {
-  if (userId !== game.user.id || !syncManager || !item.parent || isCachedSpell(item)) return;
+  if (!sendsChangesOf(userId) || !item.parent || isCachedSpell(item)) return;
   syncManager.handleItemUpdate(item.parent);
 });
 
 Hooks.on('deleteItem', (item, options, userId) => {
-  if (userId !== game.user.id || !syncManager || !item.parent || isCachedSpell(item)) return;
+  if (!sendsChangesOf(userId) || !item.parent || isCachedSpell(item)) return;
   syncManager.handleItemUpdate(item.parent);
 });
 
@@ -361,19 +371,19 @@ function actorOfEffect(effect) {
 }
 
 Hooks.on('createActiveEffect', (effect, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   const actor = actorOfEffect(effect);
   if (actor) syncManager.handleActorUpdate(actor, {});
 });
 
 Hooks.on('updateActiveEffect', (effect, changes, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   const actor = actorOfEffect(effect);
   if (actor) syncManager.handleActorUpdate(actor, changes);
 });
 
 Hooks.on('deleteActiveEffect', (effect, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   const actor = actorOfEffect(effect);
   if (actor) syncManager.handleActorUpdate(actor, {});
 });

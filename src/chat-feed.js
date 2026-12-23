@@ -6,6 +6,8 @@ import { readFlag } from './module-id.js';
 export const CHAT_LIMIT = 50;
 const DEBOUNCE_MS = 400;
 const RETRY_MS = 30_000;
+// Rota ausente (API antiga) ou chave recusada: insistir logo não muda nada, mas pode ser passageiro.
+const REFUSED_RETRY_MS = 5 * 60_000;
 
 /** Quem pode ler: todos, o mestre e quais fichas. Na dúvida, fica de fora. */
 export function chatAudience(message, { users, actors }) {
@@ -22,7 +24,8 @@ export function chatAudience(message, { users, actors }) {
     const owners = people.filter((user) => !user.isGM && actor.testUserPermission(user, 'OWNER'));
     // Dois donos: a API não sabe qual deles abriu a ficha, então precisam ler os dois.
     const allRead = owners.length > 0 && owners.every((user) => readers.has(user.id));
-    const ownSiteRoll = Boolean(readFlag(message, 'rollId')) && message.speaker?.actor === actor.id;
+    const ownSiteRoll =
+      Boolean(readFlag(message, 'rollId')) && !readFlag(message, 'gmOnly') && message.speaker?.actor === actor.id;
     if (allRead || ownSiteRoll) drafts.push(draftId);
   }
   // Sussurro entre jogadores não é do mestre, mesmo saindo do computador dele.
@@ -36,12 +39,12 @@ export function chatAudience(message, { users, actors }) {
 export function startChatFeed(apiClient, { read, images, imgOf, isActiveGM }) {
   let timer = null;
   let sending = false;
-  let stopped = false;
+  let refusedUntil = 0;
 
   const schedule = (delay) => {
-    if (stopped || !isActiveGM()) return;
+    if (!isActiveGM()) return;
     clearTimeout(timer);
-    timer = setTimeout(send, delay);
+    timer = setTimeout(send, Math.max(delay, refusedUntil - Date.now()));
   };
 
   async function send() {
@@ -58,7 +61,11 @@ export function startChatFeed(apiClient, { read, images, imgOf, isActiveGM }) {
           console.warn(`Arthinfo Fichas | Mensagem ${message.id} do chat não pôde ser lida:`, error);
         }
       }
-      await images.ensure(entries.flatMap(({ content }) => [content.img, content.itemImg, content.domain?.img]).filter(Boolean));
+      await images.ensure(
+        entries.flatMap(({ content }) => [content.img, content.itemImg, content.domain?.img]).filter(Boolean),
+        // Retrato que o chat subir primeiro é o mesmo da ficha: vai no tamanho dela.
+        new Set(entries.map(({ content }) => content.img).filter(Boolean)),
+      );
       const messages = entries.map(({ message, content }) => ({
         ...content,
         id: message.id,
@@ -76,9 +83,9 @@ export function startChatFeed(apiClient, { read, images, imgOf, isActiveGM }) {
       }));
       await apiClient.putFoundryChat(messages);
     } catch (error) {
-      // Rota ausente (API antiga) ou chave recusada: insistir não muda nada.
-      if ([401, 403, 404].includes(error?.status)) stopped = true;
-      else schedule(RETRY_MS);
+      const refused = [401, 403, 404].includes(error?.status);
+      if (refused) refusedUntil = Date.now() + REFUSED_RETRY_MS;
+      schedule(refused ? REFUSED_RETRY_MS : RETRY_MS);
       console.warn('Arthinfo Fichas | O chat não foi enviado para a ficha:', error?.message ?? error);
     } finally {
       sending = false;

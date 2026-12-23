@@ -96,9 +96,10 @@ function buildEvaluatedRoll(roll) {
 }
 
 // Rolagem "só para o mestre": vai como sussurro. Quem publica é o mestre, então os
-// donos do Ator entram na lista para o jogador ver a própria rolagem no chat.
-function privateRecipients(actor) {
-  return (game.users?.filter((user) => user.isGM || actor.testUserPermission(user, 'OWNER')) ?? []).map((user) => user.id);
+// donos do Ator entram na lista para o jogador ver a própria rolagem no chat. Se quem
+// rolou foi o mestre (gmOnly), o jogador não vê.
+function privateRecipients(actor, gmOnly) {
+  return (game.users?.filter((user) => user.isGM || (!gmOnly && actor.testUserPermission(user, 'OWNER'))) ?? []).map((user) => user.id);
 }
 
 /** Devolve true se este cliente publicou a mensagem. `detail` entra depois do nome da rolagem e `flags` junto das do módulo. */
@@ -112,10 +113,10 @@ export async function postSiteRollToChat(actor, roll, { detail = '', flags = {} 
   if (alreadyPosted(roll.id)) return false;
 
   const flavor = escapeChatHtml(detail ? `${flavorFor(roll)}. ${detail}` : flavorFor(roll));
-  const messageFlags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind, ...flags } };
+  const messageFlags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind, ...(roll.gmOnly === true ? { gmOnly: true } : {}), ...flags } };
   const speaker = typeof ChatMessage.getSpeaker === 'function' ? ChatMessage.getSpeaker({ actor }) : { alias: actor.name };
 
-  const audience = roll.private === true ? { whisper: privateRecipients(actor) } : {};
+  const audience = roll.private === true ? { whisper: privateRecipients(actor, roll.gmOnly === true) } : {};
 
   const content = `<div class="dice-roll"><div class="dice-result"><h4 class="dice-total">${escapeChatHtml(Number(roll.total) || 0)}</h4><div class="dice-formula">${escapeChatHtml(formulaFor(roll))}</div></div></div>`;
 

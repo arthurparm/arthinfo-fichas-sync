@@ -37,6 +37,8 @@ describe('chatAudience (FDD-172)', () => {
   it('rolagem privada feita na ficha volta para ela, mesmo sem jogador dono no Foundry', () => {
     const roll = message({ whisper: ['gm'], speaker: { actor: 'a1' }, getFlag: (_s, key) => (key === 'rollId' ? 'r1' : undefined), flags: { 'arthinfo-fichas-sync': { rollId: 'r1' } } });
     expect(chatAudience(roll, { users: [gm], actors: world.actors }).drafts).toEqual(['d-ana']);
+    const byGm = { ...roll, getFlag: (_s, key) => ({ rollId: 'r1', gmOnly: true })[key] };
+    expect(chatAudience(byGm, world).drafts).toEqual([]);
   });
 });
 
@@ -71,7 +73,7 @@ describe('startChatFeed', () => {
     const images = { ensure: vi.fn(async () => {}) };
     startChatFeed({ putFoundryChat }, deps({ images, imgOf: (path) => `ref:${path}` })).publish();
     await vi.advanceTimersByTimeAsync(500);
-    expect(images.ensure).toHaveBeenCalledWith(['eu.webp', 'arma.webp', 'dom.webp']);
+    expect(images.ensure).toHaveBeenCalledWith(['eu.webp', 'arma.webp', 'dom.webp'], new Set(['eu.webp']));
     expect(putFoundryChat.mock.calls[0][0][0]).toMatchObject({
       draftId: 'd-ana', img: 'ref:eu.webp', itemImg: 'ref:arma.webp', domain: { id: 'blade', img: 'ref:dom.webp' },
     });
@@ -94,7 +96,7 @@ describe('startChatFeed', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(putFoundryChat.mock.calls[0][0].map((m) => m.id)).toEqual(['boa']);
   });
-  it('tenta de novo quando a API cai e desiste quando a rota não existe', async () => {
+  it('tenta de novo quando a API cai, e espera 5 minutos quando ela recusa', async () => {
     putFoundryChat.mockRejectedValueOnce(new Error('rede'));
     const feed = startChatFeed({ putFoundryChat }, deps());
     feed.publish();
@@ -106,5 +108,7 @@ describe('startChatFeed', () => {
     feed.publish();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(putFoundryChat).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(putFoundryChat).toHaveBeenCalledTimes(4);
   });
 });

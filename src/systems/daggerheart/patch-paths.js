@@ -7,7 +7,8 @@ export const DAGGERHEART_PATCH_PATHS = {
     'daggerheart.sheet',
     ...['hitPoints', 'stress', 'hope', 'armor'].map((key) => `daggerheart.live.marks.${key}`),
     'daggerheart.live.vault',
-    'daggerheart.live.stock',
   ],
+  // Um item por vez: a quantidade que o site mudou em outro não volta atrás.
+  maps: ['daggerheart.live.stock'],
   whole: [],
 };

@@ -4,7 +4,7 @@ import { installFoundryGlobals } from '../../sync-manager.test-support.js';
 import { DraftSelectorDialog } from '../../draft-selector.js';
 import { applyDaggerheartDraft } from './apply-draft.js';
 import { newDaggerheartDraft } from './new-draft.js';
-import { extraImagePaths, largeImagePaths, plainText, readDaggerheartLive, readDaggerheartSheet } from './sheet-mapper.js';
+import { extraImagePaths, largeImagePaths, plainText, readDaggerheartLive, readDaggerheartSheet, simpleFormula } from './sheet-mapper.js';
 import { postDaggerheartRoll } from './site-roll.js';
 
 const formula = (text) => ({ getFormula: () => text });
@@ -28,7 +28,7 @@ function makeActor() {
     item('bastao', 'weapon', 'Bastão', {
       equipped: true,
       quantity: 1,
-      attack: { roll: { trait: 'strength', bonus: 1 }, range: 'melee', damage: { main: { value: formula('@profd10 + 3') } }, getRollData: () => ({ prof: 1 }) },
+      attack: { roll: { trait: 'strength', bonus: 9 }, range: 'melee', damage: { main: { value: formula('@profd10 + 3') } }, getRollData: () => ({ prof: 1 }) },
     }),
     item('band', 'consumable', 'Band-Aid', {
       description: '<p>Limpe 1 Pontos de Vida.</p>',
@@ -108,11 +108,62 @@ beforeEach(() => {
       GENERAL: { range: { melee: { label: 'Corpo a Corpo' } } },
     },
   };
-  global.Roll = { replaceFormulaData: (text, data) => text.replace(/@prof/g, data.prof) };
+  global.Roll = { replaceFormulaData: (text, data) => text.replace(/@prof/g, data.prof), safeEval: (text) => Function(`return (${text})`)() };
   global.ChatMessage = { getSpeaker: () => ({}), create: vi.fn(async () => ({})) };
 });
 
 describe('leitura do Ator', () => {
+  const read = (actor) => readDaggerheartSheet(actor, (path) => path);
+
+  it('efeito ativo entra no ataque e no dano só da arma dele', () => {
+    const actor = makeActor();
+    class Effect {
+      static getChangeValue = (_actor, change) => change.value;
+      constructor(changes, extra = {}) {
+        Object.assign(this, { id: 'x', name: 'x', statuses: new Set(), ...extra });
+        this.system = { changes, testConditionals: extra.test ?? (() => true) };
+      }
+    }
+    const change = (key, value, type = 'add') => ({ key: `system.bonuses.${key}`, value, type });
+    actor.allApplicableEffects = () => [
+      new Effect([change('damage.bonus', 2), change('roll.bonus', 1)]),
+      new Effect([change('damage.dice', '1d4')]),
+      new Effect([change('damage.bonus', 1, 'subtract')]),
+      new Effect([change('damage.bonus', 50)], { disabled: true }),
+      new Effect([change('damage.bonus', 70)], { test: () => false }),
+    ];
+    expect(read(actor).attacks[0]).toMatchObject({ bonus: 2, damage: '1d10 + 3 + 2 + 1d4 - 1' });
+  });
+
+  it('mundo sem limite de cartas manda null, e os dados de Dualidade vêm do Ator', () => {
+    const actor = makeActor();
+    expect(read(actor)).toMatchObject({ loadout: 5, dice: { hope: 12, fear: 12 } });
+    actor.system.rules = { dualityRoll: { defaultHopeDice: 20, defaultFearDice: 12 } };
+    for (const none of [0, Infinity]) {
+      game.system.settings.homebrew.maxLoadout = none;
+      expect(read(actor)).toMatchObject({ loadout: null, dice: { hope: 20, fear: 12 } });
+    }
+  });
+
+  it.each([
+    ['Você pode marcar 1 Ponto de Fadiga para agir.', [{ key: 'stress', value: 1 }]],
+    ['Ao acertar um alvo, você pode marcar 1 Fadiga.', [{ key: 'stress', value: 1 }]],
+    ['Marque uma Fadiga para empurrar.', [{ key: 'stress', value: 1 }]],
+    ['Em um sucesso, o alvo deve marcar 1 Ponto de Fadiga.', []],
+    ['O inimigo deve marcar 1 Fadiga. Você pode gastar 2 Esperança.', [{ key: 'hope', value: 2 }]],
+  ])('custo escrito no texto: %s', (description, cost) => {
+    const actor = makeActor();
+    actor.items = [item('f', 'feature', 'F', { description })];
+    expect(read(actor).features[0].cost).toEqual(cost);
+  });
+
+  it.each([
+    ['(1 + 2)d8 + 2 * 3', '3d8 + 6'],
+    ['1d8 + -1', '1d8 - 1'],
+    ['2d6kh + 1', '2d6kh + 1'],
+    ['1d8 + 3', '1d8 + 3'],
+  ])('fórmula %s vira %s', (from, to) => expect(simpleFormula(from)).toBe(to));
+
   it('arte da carta e símbolo do domínio vêm do Foundry', () => {
     const actor = makeActor();
     const card = readDaggerheartSheet(actor, (path) => `ref:${path}`).cards[0];
@@ -130,7 +181,7 @@ describe('leitura do Ator', () => {
       domains: [{ id: 'aptidao', label: 'Aptidão', img: 'ref:dominios/aptidao.webp' }],
       evasion: 9,
       max: { hitPoints: 3, stress: 6, hope: 6, armor: 1 },
-      attacks: [{ id: 'bastao', trait: 'strength', range: 'Corpo a Corpo', bonus: 2, damage: '1d10 + 3', img: 'ref:icons/bastao.webp' }],
+      attacks: [{ id: 'bastao', trait: 'strength', range: 'Corpo a Corpo', bonus: 1, damage: '1d10 + 3', img: 'ref:icons/bastao.webp' }],
     });
     expect(sheet.effects.map((effect) => effect.id)).toEqual(['vuln']);
   });
@@ -265,6 +316,17 @@ describe('rolagem no chat', () => {
     expect(ui.resources.updateFear).toHaveBeenLastCalledWith(3);
   });
 
+  it('com o Medo no máximo, a troca não tira um Medo que não entrou', async () => {
+    game.settings.get.mockImplementation((_scope, key) => (key === 'Automation' ? { hopeFear: { gm: true } } : 12));
+    await postDaggerheartRoll(makeActor(), roll);
+    const flags = ChatMessage.create.mock.calls[0][0].flags;
+    expect(flags['arthinfo-fichas-sync'].fearAdded).toBe(false);
+    ui.resources.updateFear.mockClear();
+    game.messages.contents = [{ flags, getFlag: (scope, key) => flags[scope]?.[key] }];
+    await postDaggerheartRoll(makeActor(), { ...roll, id: 'r1:flip', dice: [9, 3], flipOf: 'r1' });
+    expect(ui.resources.updateFear).not.toHaveBeenCalled();
+  });
+
   it('teste de reação não gera Medo, e o que entrou no total aparece', async () => {
     withFear(true);
     await postDaggerheartRoll(makeActor(), { ...roll, reaction: true, note: 'vantagem +4' });
@@ -281,8 +343,11 @@ describe('rolagem no chat', () => {
     game.users = Object.assign(users, { activeGM: before.activeGM });
     const actor = Object.assign(makeActor(), { testUserPermission: (user) => user.id === 'dono' });
     await postDaggerheartRoll(actor, { ...roll, private: true });
+    // Rolada pelo mestre: o dono do Ator não vê.
+    await postDaggerheartRoll(actor, { ...roll, id: 'r2', private: true, gmOnly: true });
     game.users = before;
     expect(ChatMessage.create.mock.calls[0][0].whisper).toEqual(['gm', 'dono']);
+    expect(ChatMessage.create.mock.calls[1][0].whisper).toEqual(['gm']);
   });
 
   it('dados de tamanhos diferentes mostram a conta certa', async () => {

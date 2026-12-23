@@ -150,6 +150,15 @@ describe('rolagem feita no Foundry', () => {
     ] });
     expect(JSON.stringify(read)).not.toContain('Traidor');
   });
+
+  it('dano desfeito no Foundry não aparece como sofrido', () => {
+    const undone = { token: { id: 'lobo', name: 'Lobo', reverted: true }, updates: [{ key: 'hitPoints', value: 2 }] };
+    const read = (resourcesUpdates) =>
+      readDaggerheartMessage(message({ type: 'systemMessage', content: '', flags: { daggerheart: { resourcesUpdates } } }));
+    expect(read([undone])).toMatchObject({ kind: 'applied', title: 'Desfeito pelo mestre', changes: [] });
+    const other = { token: { id: 'urso', name: 'Urso' }, updates: [{ key: 'hitPoints', value: 1 }] };
+    expect(read([undone, other]).changes).toEqual([expect.objectContaining({ target: 'Urso', amount: 1 })]);
+  });
 });
 
 describe('texto', () => {

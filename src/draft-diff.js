@@ -50,7 +50,8 @@ function diffItems(before, after) {
 /**
  * @returns {{set?: object, lists?: object} | null | typeof UNSUPPORTED}
  *   null = nada mudou (não precisa chamar a API).
- * @param paths caminhos do sistema da ficha: `scalar` um a um, `whole` trocados inteiros.
+ * @param paths caminhos do sistema da ficha: `scalar` um a um, `whole` trocados inteiros e
+ *   `maps` (opcional) chave a chave. Chave que saiu do mapa manda o mapa inteiro.
  */
 export function buildPatch(before, after, paths) {
   const set = {};
@@ -58,6 +59,18 @@ export function buildPatch(before, after, paths) {
     const next = getPath(after, path);
     if (next === undefined) continue; // overlay não tocou: não apaga
     if (!deepEqual(getPath(before, path), next)) set[path] = next;
+  }
+  for (const path of paths.maps ?? []) {
+    const next = getPath(after, path);
+    if (next === undefined) continue;
+    const prev = getPath(before, path);
+    if (!prev || Object.keys(prev).some((key) => !(key in next))) {
+      if (!deepEqual(prev, next)) set[path] = next;
+      continue;
+    }
+    for (const [key, value] of Object.entries(next)) {
+      if (!deepEqual(prev[key], value)) set[`${path}.${key}`] = value;
+    }
   }
   for (const path of paths.whole) {
     const next = after[path];
