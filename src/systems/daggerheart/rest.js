@@ -16,15 +16,19 @@ function isDefaultText(value, path) {
   return value === game.i18n.localize(key) || value === english;
 }
 
-/** O que a ação recupera. null: tem custo, efeito ou teste, e quem resolve é o Foundry. */
+// A mesma conta que o servidor aceita (parseFormula em roll-rules.js da API): dados e números.
+const SUMMABLE = /^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/i;
+
+/** O que a ação recupera. null: tem custo, uso, efeito, teste ou outra conta, e quem resolve é o Foundry. */
 function healsOf(action, rollData) {
   const resources = list(action.damage?.resources);
-  if (action.type !== 'healing' || !resources.length || list(action.cost).length || list(action.effects).length) return null;
+  const needsFoundry = list(action.cost).length || list(action.effects).length || action.uses?.max || action.roll?.type;
+  if (action.type !== 'healing' || !resources.length || needsFoundry) return null;
   const heals = resources.map((entry) => ({
     resource: entry.applyTo,
     ...(entry.fullRestore ? { full: true } : { formula: resolvedFormula(entry.value, rollData) }),
   }));
-  const known = resources.every((entry) => !entry.resultBased) && heals.every(({ resource, full, formula }) => MARKS.includes(resource) && (full || formula));
+  const known = resources.every((entry) => !entry.resultBased) && heals.every(({ resource, full, formula }) => MARKS.includes(resource) && (full || SUMMABLE.test(formula.replace(/\s+/g, ''))));
   return known ? heals : null;
 }
 
@@ -87,7 +91,8 @@ export async function applyDaggerheartRest(actor, { type, moves = [], restId, pr
     const localized = (field) => game.i18n.localize(`DAGGERHEART.APPLICATIONS.Downtime.${KINDS[kind]}.${row.key}.${field}`);
     const chosen = (taken[KINDS[kind]][id] ??= {
       name: row.key ? localized('name') : row.name,
-      description: row.key ? localized('description') : move.description,
+      // O mestre pode mudar só o texto, e aí vale o dele.
+      description: row.key && (row.key !== key || isDefaultText(move.description, `${KINDS[kind]}.${key}.description`)) ? localized('description') : move.description,
       img: move.img, icon: move.icon, effects: move.effects, selected: 0,
       actions: row.heals ? [] : list(move.actions).filter((action) => id.endsWith(`.${action._id ?? action.id}`)),
     });

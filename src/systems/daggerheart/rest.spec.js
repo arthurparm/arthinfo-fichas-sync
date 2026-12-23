@@ -90,6 +90,24 @@ describe('regras de descanso do mundo', () => {
     expect(hooks.size).toBe(0);
   });
 
+  it('ação com teste, usos ou fórmula que a ficha não soma fica com o botão do Foundry', () => {
+    const { moves } = game.system.settings.homebrew.restMoves.shortRest;
+    const heals = (extra, text = '1d4') => {
+      moves.canto.actions = new Map([['z', { ...healing('z', 'stress', text), ...extra }]]);
+      return readRest(actor, String).moves.short.at(-1).heals;
+    };
+    expect(heals({})).toEqual([{ resource: 'stress', formula: '1d4' }]);
+    expect(heals({ roll: { type: 'spellcast' } })).toBeUndefined();
+    expect(heals({ uses: { max: '1' } })).toBeUndefined();
+    expect(heals({}, '2d6kh')).toBeUndefined();
+  });
+
+  it('texto que o mestre editou vai no cartão, mesmo com o nome padrão', async () => {
+    game.system.settings.homebrew.restMoves.shortRest.moves.tendToWounds.description = 'Aqui se cura com chá.';
+    await applyDaggerheartRest(actor, { type: 'short', restId: 'r', moves: ['short.tendToWounds.a'] });
+    expect(posted[0].system.moves[0]).toMatchObject({ name: 'Tratar Feridas', description: 'Aqui se cura com chá.' });
+  });
+
   it('só para o mestre: sussurra a quem pode ver', async () => {
     await applyDaggerheartRest(actor, { type: 'short', restId: 'r', private: true });
     await applyDaggerheartRest(actor, { type: 'short', restId: 'r', private: true, gmOnly: true });
