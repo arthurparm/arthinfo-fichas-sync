@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PORTRAIT_MAX_CHARS, encodeImage, encodePortrait, fitWithin, isGenericPortrait, whiteGlyph } from './portrait.js';
+import { PORTRAIT_MAX_CHARS, PORTRAIT_MAX_SIDE, encodeImage, encodePortrait, fitWithin, isGenericPortrait, whiteGlyph } from './portrait.js';
 import { SyncManager } from './sync-manager.js';
 
 function fakeDoc(dataUrl, { onCanvas, ctxs = [] } = {}) {
@@ -80,7 +80,20 @@ describe('retrato embutido na ficha (FDD-71)', () => {
       load: load(2000, 2000),
     });
     expect(url).toBe('');
-    expect(sizes).toEqual([256, 154]);
+    expect(sizes).toEqual([256, 205, 154]);
+  });
+
+  it('retrato enviado à API sai com 768 px e, se pesar demais, diminui um degrau só', async () => {
+    const sizes = [];
+    const heavy = `data:image/webp;base64,${'A'.repeat(200_000)}`;
+    const light = 'data:image/webp;base64,AAAA';
+    const url = await encodeImage('worlds/mundo/lucas.png', {
+      maxSide: PORTRAIT_MAX_SIDE,
+      doc: fakeDoc((canvas) => (canvas.width > 700 ? heavy : light), { onCanvas: (c) => sizes.push(c.width) }),
+      load: load(2048, 2048),
+    });
+    expect(url).toBe(light);
+    expect(sizes).toEqual([768, 614]);
   });
 
   it('falha ao carregar a imagem não derruba o sync: devolve vazio', async () => {

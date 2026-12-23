@@ -5,7 +5,11 @@
 // Quem usa: image-store.js (envia pra API e vira referência por hash) e, como
 // reserva quando a API não aceita imagens, o retrato embutido na ficha.
 
-export const PORTRAIT_MAX_SIDE = 256;
+// Retrato e arte de carta: a ficha mostra com até ~350 px de largura, e a tela do
+// celular tem 2 a 3 pontos por pixel. 768 cobre isso e cabe em IMAGE_MAX_BYTES.
+export const PORTRAIT_MAX_SIDE = 768;
+// Cópia embutida na ficha (reserva): pequena, porque viaja dentro do draft.
+export const EMBEDDED_PORTRAIT_MAX_SIDE = 256;
 export const ICON_MAX_SIDE = 128;
 export const IMAGE_QUALITY = 0.8;
 // Teto do texto gravado no draft quando o retrato vai embutido (reserva).
@@ -62,7 +66,7 @@ async function loadImage(src, doc) {
 
 /**
  * Lê uma imagem do Foundry e devolve um data URL WebP reduzido (lado maior até
- * `maxSide`, com uma segunda tentativa menor se passar de `maxChars`), ou ''
+ * `maxSide`, com tentativas menores se passar de `maxChars`), ou ''
  * quando não dá. Nunca lança: imagem é enfeite e não pode impedir o sync.
  */
 export async function encodeImage(
@@ -76,6 +80,7 @@ export async function encodeImage(
     const sourceHeight = image.naturalHeight || image.height || maxSide;
     const attempts = [
       { side: maxSide, quality: IMAGE_QUALITY },
+      { side: Math.round(maxSide * 0.8), quality: 0.75 },
       { side: Math.round(maxSide * 0.6), quality: 0.6 },
     ];
     for (const { side, quality } of attempts) {
@@ -85,6 +90,7 @@ export async function encodeImage(
       canvas.width = size.width;
       canvas.height = size.height;
       const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
       // SVG do dnd5e é glifo branco (var(--icon-fill, #fff)) sem fundo: sobre o
       // cartão branco da ficha some. Fundo escuro opaco, igual ao marcador.
       if (isSvgPath(img) && ctx.fillRect) {
@@ -105,5 +111,5 @@ export async function encodeImage(
 /** Reserva: retrato embutido na ficha, para quando a API ainda não guarda imagens. */
 export async function encodePortrait(img, options = {}) {
   if (isGenericPortrait(img)) return '';
-  return encodeImage(img, { maxSide: PORTRAIT_MAX_SIDE, maxChars: PORTRAIT_MAX_CHARS, ...options });
+  return encodeImage(img, { maxSide: EMBEDDED_PORTRAIT_MAX_SIDE, maxChars: PORTRAIT_MAX_CHARS, ...options });
 }
