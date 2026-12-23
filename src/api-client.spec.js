@@ -526,3 +526,17 @@ describe('postFoundryPresence (FDD-125)', () => {
     await expect(makeClient().postFoundryPresence('online')).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe('putFoundryChat (FDD-172)', () => {
+  it('manda a lista com a chave da mesa e repassa o status no erro', async () => {
+    fetch.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await makeClient().putFoundryChat([{ id: 'm1' }]);
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe('https://api.runarcana.org/api/foundry-chat');
+    expect(options.method).toBe('PUT');
+    expect(options.headers['X-Mesa-Key']).toBe('ra_mesa_abc');
+    expect(JSON.parse(options.body)).toEqual({ messages: [{ id: 'm1' }] });
+    fetch.mockResolvedValue(jsonResponse({}, 403));
+    await expect(makeClient().putFoundryChat([])).rejects.toMatchObject({ status: 403 });
+  });
+});

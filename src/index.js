@@ -9,17 +9,20 @@ import {
   shouldStripInheritedDraftId,
   stripInheritedDraftFlagSource,
 } from './draft-link.js';
-import { SyncManager } from './sync-manager.js';
+import { SyncManager, worldAdapter } from './sync-manager.js';
 import { runLegacyMigration } from './legacy-migration.js';
 import { isCachedSpell } from './systems/dnd5e/cached-spell.js';
+import { newDaggerheartDraft } from './systems/daggerheart/new-draft.js';
 import { MODULE_ID, clearFlag, readFlag } from './module-id.js';
 import { BACKEND_URL } from './backend-url.js';
 import { getStatusPanelClass } from './status-panel.js';
-import { worldBlockReason } from './game-system.js';
+import { gameSystemLabel, worldBlockReason, worldGameSystem } from './game-system.js';
 import { startPresenceHeartbeat } from './presence-heartbeat.js';
+import { startChatFeed } from './chat-feed.js';
 
 let apiClient = null;
 let syncManager = null;
+let chatFeed = null;
 
 function getStringSetting(key) {
   const value = game.settings.get(MODULE_ID, key);
@@ -35,6 +38,11 @@ function warnBlockedWorld() {
 
 function openCompendiumSyncDialog() {
   if (warnBlockedWorld()) return;
+  // O compêndio alimenta o criador de fichas do site, que é só do D&D.
+  if (worldGameSystem() !== 'dnd5e') {
+    ui.notifications.warn(`Arthinfo Fichas: o compêndio da mesa é só de D&D 5e; este mundo usa ${gameSystemLabel(worldGameSystem())}.`);
+    return;
+  }
   const mesaKey = getStringSetting('mesaKey');
   if (!mesaKey) {
     ui.notifications.warn('Cole a chave da mesa nas configurações do módulo para sincronizar o compêndio.');
@@ -163,7 +171,9 @@ async function openDraftSelector(actor) {
     await unlinkActor(actor);
   }
 
-  new DraftSelectorDialog(apiClient, actor, syncManager).render(true);
+  // Ficha de Daggerheart nasce do Ator: o site não tem criador para ela.
+  const newDraft = worldGameSystem() === 'daggerheart' ? newDaggerheartDraft : null;
+  new DraftSelectorDialog(apiClient, actor, syncManager, { newDraft }).render(true);
 }
 
 // Se o botão do menu de configurações não renderizar certinho na sua versão do
@@ -262,12 +272,49 @@ Hooks.once('ready', async () => {
     otherGmActive: () => game.users.some(user => user.isGM && user.active && user.id !== game.user.id),
   });
 
+  // Só sistema que sabe ler o próprio chat manda para a ficha.
+  const readMessage = worldAdapter()?.readMessage;
+  if (readMessage) {
+    chatFeed = startChatFeed(apiClient, {
+      read: readMessage,
+      images: syncManager.images,
+      imgOf: syncManager._imgOf,
+      isActiveGM: () => game.user?.id === game.users?.activeGM?.id,
+    });
+    chatFeed.publish();
+  }
+
   // Sem await: a pergunta não segura a API pública do módulo (macros).
   offerUnlinkMissingDrafts().catch(error => console.warn('Arthinfo Fichas | Falha ao oferecer o desvínculo:', error));
 });
 
+// Mensagem de qualquer usuário conta, então nada de `userId` aqui: quem envia é o
+// GM ativo. A troca de GM também reenvia, porque o anterior parou de mandar.
+for (const hook of ['createChatMessage', 'updateChatMessage', 'deleteChatMessage', 'userConnected']) {
+  Hooks.on(hook, () => chatFeed?.publish());
+}
+
+// Quem envia a mudança de um Ator é o cliente que a fez. Jogador não tem sincronizador:
+// a dele quem envia é o GM ativo, senão ela fica só no Foundry e a ficha do site a
+// desfaz na próxima carga. Por enquanto só no Daggerheart, onde foi testado.
+function sendsChangesOf(userId) {
+  if (!syncManager) return false;
+  if (userId === game.user.id) return true;
+  const fromPlayer = game.users.get(userId)?.isGM === false;
+  return Boolean(worldAdapter()) && fromPlayer && game.user.id === game.users.activeGM?.id;
+}
+
+// O mestre mudou a regra do mundo: nenhum Ator muda, então a ficha não saberia.
+for (const hook of ['createSetting', 'updateSetting']) {
+  Hooks.on(hook, (setting) => {
+    if (!syncManager || game.user.id !== game.users.activeGM?.id || !worldAdapter()?.isWorldRule?.(setting.key)) return;
+    // O sistema relê a configuração neste mesmo evento.
+    setTimeout(() => game.actors.forEach((actor) => syncManager.handleActorUpdate(actor, {})));
+  });
+}
+
 Hooks.on('updateActor', (actor, changes, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   syncManager.handleActorUpdate(actor, changes);
 });
 
@@ -310,17 +357,17 @@ Hooks.on('deleteActor', (actor, options, userId) => {
 });
 
 Hooks.on('createItem', (item, options, userId) => {
-  if (userId !== game.user.id || !syncManager || !item.parent || isCachedSpell(item)) return;
+  if (!sendsChangesOf(userId) || !item.parent || isCachedSpell(item)) return;
   syncManager.handleItemUpdate(item.parent);
 });
 
 Hooks.on('updateItem', (item, changes, options, userId) => {
-  if (userId !== game.user.id || !syncManager || !item.parent || isCachedSpell(item)) return;
+  if (!sendsChangesOf(userId) || !item.parent || isCachedSpell(item)) return;
   syncManager.handleItemUpdate(item.parent);
 });
 
 Hooks.on('deleteItem', (item, options, userId) => {
-  if (userId !== game.user.id || !syncManager || !item.parent || isCachedSpell(item)) return;
+  if (!sendsChangesOf(userId) || !item.parent || isCachedSpell(item)) return;
   syncManager.handleItemUpdate(item.parent);
 });
 
@@ -333,19 +380,19 @@ function actorOfEffect(effect) {
 }
 
 Hooks.on('createActiveEffect', (effect, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   const actor = actorOfEffect(effect);
   if (actor) syncManager.handleActorUpdate(actor, {});
 });
 
 Hooks.on('updateActiveEffect', (effect, changes, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   const actor = actorOfEffect(effect);
   if (actor) syncManager.handleActorUpdate(actor, changes);
 });
 
 Hooks.on('deleteActiveEffect', (effect, options, userId) => {
-  if (userId !== game.user.id || !syncManager) return;
+  if (!sendsChangesOf(userId)) return;
   const actor = actorOfEffect(effect);
   if (actor) syncManager.handleActorUpdate(actor, {});
 });

@@ -32,6 +32,11 @@ migração de flags/configurações de mundos que já usavam o módulo antigo. E
   `index.js`, `sync-manager.js` e `compendium-sync.js` fazem a ligação (o
   ESLint barra os outros). `src/game-system.js` trava mundo e ficha de
   sistemas diferentes (FDD-170).
+- `src/systems/daggerheart/` — o mesmo para o Daggerheart. `sheet-mapper.js` lê o Ator
+  em dois blocos: `sheet` (calculado ou nomeado pelo Foundry, só Foundry → site) e
+  `live` (PV, Fadiga, Esperança, armadura, cofre e quantidades, nos dois sentidos).
+  `apply-draft.js` é o único que escreve no Ator, e só o `live`. O `sync-manager.js`
+  escolhe o adaptador pelo sistema do mundo aberto.
 - `src/systems/dnd5e/data-mapper.js` — `ATTR_MAP` (de/para Foundry ↔ site) e
   `ONE_WAY_FOUNDRY_TO_SITE` (campos que só vão de Foundry pro site, nunca
   voltam — ver comentário no arquivo sobre o motivo de `hp.max` estar

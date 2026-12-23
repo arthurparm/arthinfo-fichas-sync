@@ -12,6 +12,7 @@ import {
   readItemComputedCombat,
   readTraitValues,
 } from './data-mapper.js';
+import { DND_PATCH_PATHS } from './patch-paths.js';
 
 describe('ATTR_MAP — deslocamento (FDD-47)', () => {
   it('mapeia system.attributes.movement.walk pra identity.movementSpeed, só Foundry -> site', () => {
@@ -24,6 +25,14 @@ describe('ATTR_MAP — nome do personagem', () => {
   it('mapeia o nome do Ator pra concept.name, bidirecional (fora do ONE_WAY)', () => {
     expect(ATTR_MAP['name']).toBe('concept.name');
     expect(ONE_WAY_FOUNDRY_TO_SITE.has('name')).toBe(false);
+  });
+});
+
+describe('ATTR_MAP — inspiração', () => {
+  it('mapeia nos dois sentidos e sai por PATCH', () => {
+    expect(ATTR_MAP['system.attributes.inspiration']).toBe('derivedStats.inspiration');
+    expect(ONE_WAY_FOUNDRY_TO_SITE.has('system.attributes.inspiration')).toBe(false);
+    expect(DND_PATCH_PATHS.scalar).toContain('derivedStats.inspiration');
   });
 });
 

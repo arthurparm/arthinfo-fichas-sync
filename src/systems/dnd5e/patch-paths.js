@@ -15,6 +15,7 @@ const scalar = [
     'deathSaveSuccesses',
     'deathSaveFailures',
     'exhaustion',
+    'inspiration',
   ].map((key) => `derivedStats.${key}`),
   ...['cp', 'sp', 'ep', 'gp', 'pp'].map((key) => `currency.${key}`),
   ...SLOT_KEYS.flatMap((slot) => [`spellSlots.${slot}.current`, `spellSlots.${slot}.max`]),

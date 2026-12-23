@@ -119,3 +119,16 @@ describe('deepEqual', () => {
     expect(deepEqual(null, undefined)).toBe(false);
   });
 });
+
+describe('mapa chave a chave', () => {
+  const paths = { scalar: [], whole: [], maps: ['live.stock'] };
+  const draft = (stock) => ({ live: { stock } });
+
+  it('manda só a chave que mudou ou nasceu', () => {
+    expect(buildPatchWith(draft({ a: 1, b: 2 }), draft({ a: 1, b: 3, c: 4 }), paths)).toEqual({ set: { 'live.stock.b': 3, 'live.stock.c': 4 } });
+    expect(buildPatchWith(draft({ a: 1 }), draft({ a: 1 }), paths)).toBeNull();
+  });
+  it('chave que saiu manda o mapa inteiro', () => {
+    expect(buildPatchWith(draft({ a: 1, b: 2 }), draft({ a: 1 }), paths)).toEqual({ set: { 'live.stock': { a: 1 } } });
+  });
+});

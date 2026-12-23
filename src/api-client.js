@@ -19,7 +19,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const BATCH_TIMEOUT_MS = 60_000;
 const READ_RETRIES = 1;
 // Comandos do site que chegam como evento SSE nomeado, não como atualização de ficha.
-const NAMED_STREAM_EVENTS = ['roll', 'item-equip', 'item-cast', 'rest', 'spell-slot'];
+const NAMED_STREAM_EVENTS = ['roll', 'item-equip', 'item-cast', 'rest', 'death-move', 'spell-slot', 'item-command'];
 
 // Erro de uma escrita de ficha (PUT/PATCH): 409 leva a ficha atual do servidor
 // em `current`; quando a API manda, `code` separa "ficha apagada" de "API antiga".
@@ -139,6 +139,19 @@ export class ArthinfoApiClient {
     });
     if (!res.ok) {
       throw apiError(`Falha ao informar a presença do Foundry (HTTP ${res.status}).`, res.status);
+    }
+    return res.json();
+  }
+
+  /** As últimas mensagens do chat, cada uma com o público dela (FDD-172). */
+  async putFoundryChat(messages) {
+    const res = await this._fetch(`${this.baseUrl}/api/foundry-chat`, {
+      method: 'PUT',
+      headers: this._headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ messages }),
+    });
+    if (!res.ok) {
+      throw apiError(`Falha ao enviar o chat (HTTP ${res.status}).`, res.status);
     }
     return res.json();
   }

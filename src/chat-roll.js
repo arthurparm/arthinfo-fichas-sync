@@ -13,6 +13,7 @@ const KIND_LABEL = {
   'hit-die': 'Dado de vida',
   damage: 'Dano',
   heal: 'Cura',
+  duality: 'Dados de Dualidade',
 };
 
 // O flavor e o content do ChatMessage são renderizados como HTML, e o label da
@@ -32,6 +33,7 @@ export function flavorFor(roll) {
 }
 
 export function formulaFor(roll) {
+  if (typeof roll?.formula === 'string' && roll.formula) return roll.formula;
   const count = Math.max(1, Number(roll?.diceCount) || 1);
   const dieSize = Number(roll?.dieSize) || 20;
   const dice = `${count}d${dieSize}`;
@@ -57,6 +59,8 @@ function alreadyPosted(rollId) {
 }
 
 function buildEvaluatedRoll(roll) {
+  // Com fórmula própria os dados podem ter tamanhos diferentes: vai como texto.
+  if (roll?.formula) return null;
   const faces = facesFrom(roll);
   if (faces.length === 0 || typeof Roll !== 'function' || typeof Roll.fromTerms !== 'function') {
     return null;
@@ -91,18 +95,28 @@ function buildEvaluatedRoll(roll) {
   return foundryRoll;
 }
 
-export async function postSiteRollToChat(actor, roll) {
-  if (!actor || !roll?.id) return;
+// Rolagem "só para o mestre": vai como sussurro. Quem publica é o mestre, então os
+// donos do Ator entram na lista para o jogador ver a própria rolagem no chat. Se quem
+// rolou foi o mestre (gmOnly), o jogador não vê.
+export function privateRecipients(actor, gmOnly) {
+  return (game.users?.filter((user) => user.isGM || (!gmOnly && actor.testUserPermission(user, 'OWNER'))) ?? []).map((user) => user.id);
+}
+
+/** Devolve true se este cliente publicou a mensagem. `detail` entra depois do nome da rolagem e `flags` junto das do módulo. */
+export async function postSiteRollToChat(actor, roll, { detail = '', flags = {} } = {}) {
+  if (!actor || !roll?.id) return false;
   // game.user?.isGM sozinho deixa CADA GM conectado postar a própria
   // mensagem — com dois Mestres ativos na mesma sessão (ex: "Lucas" e
   // "Gamemaster"), a rolagem aparecia duplicada no chat. activeGM elege um
   // único GM de forma consistente entre todos os clientes conectados.
-  if (game.user?.id !== game.users?.activeGM?.id) return;
-  if (alreadyPosted(roll.id)) return;
+  if (game.user?.id !== game.users?.activeGM?.id) return false;
+  if (alreadyPosted(roll.id)) return false;
 
-  const flavor = escapeChatHtml(flavorFor(roll));
-  const flags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind } };
+  const flavor = escapeChatHtml(detail ? `${flavorFor(roll)}. ${detail}` : flavorFor(roll));
+  const messageFlags = { [MODULE_ID]: { rollId: roll.id, kind: roll.kind, ...(roll.gmOnly === true ? { gmOnly: true } : {}), ...flags } };
   const speaker = typeof ChatMessage.getSpeaker === 'function' ? ChatMessage.getSpeaker({ actor }) : { alias: actor.name };
+
+  const audience = roll.private === true ? { whisper: privateRecipients(actor, roll.gmOnly === true) } : {};
 
   const content = `<div class="dice-roll"><div class="dice-result"><h4 class="dice-total">${escapeChatHtml(Number(roll.total) || 0)}</h4><div class="dice-formula">${escapeChatHtml(formulaFor(roll))}</div></div></div>`;
 
@@ -116,8 +130,12 @@ export async function postSiteRollToChat(actor, roll) {
 
     if (foundryRoll && typeof foundryRoll.toMessage === 'function') {
       try {
-        await foundryRoll.toMessage({ speaker, flavor, flags });
-        return;
+        await foundryRoll.toMessage(
+          { speaker, flavor, flags: messageFlags, ...audience },
+          // Sem isto o Foundry aplica o modo do chat do mestre e apaga o sussurro.
+          audience.whisper ? { messageMode: 'gm' } : {},
+        );
+        return true;
       } catch (error) {
         // dnd5e D20Roll/toMessage recusa Die genérico em teste de atributo,
         // perícia, save e ataque — sem este fallback a rolagem some do chat.
@@ -125,8 +143,10 @@ export async function postSiteRollToChat(actor, roll) {
       }
     }
 
-    await ChatMessage.create({ speaker, flavor, flags, content });
+    await ChatMessage.create({ speaker, flavor, flags: messageFlags, content, ...audience });
+    return true;
   } catch (error) {
     console.error('Arthinfo Fichas | Falha ao publicar rolagem no chat:', error);
+    return false;
   }
 }
