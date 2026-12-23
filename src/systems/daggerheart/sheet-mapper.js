@@ -116,7 +116,9 @@ function readFeatures(actor, names, imgOf) {
 }
 
 const domainOf = (id) => CONFIG.DH?.DOMAIN?.allDomains?.()[id] ?? CONFIG.DH?.DOMAIN?.domains?.[id];
-const domainLabel = (id) => localize(domainOf(id)?.label) || id;
+export const domainLabel = (id) => localize(domainOf(id)?.label) || id;
+export const domainImage = (id) => domainOf(id)?.src;
+export const cardTypeLabel = (type) => localize(CONFIG.DH?.DOMAIN?.cardTypes?.[type]?.label);
 
 function readCards(actor, imgOf) {
   return itemsOf(actor)
@@ -131,7 +133,7 @@ function readCards(actor, imgOf) {
         domain: item.system.domain,
         domainLabel: domainLabel(item.system.domain),
         domainImg: imgOf(domainOf(item.system.domain)?.src),
-        typeLabel: localize(CONFIG.DH?.DOMAIN?.cardTypes?.[item.system.type]?.label),
+        typeLabel: cardTypeLabel(item.system.type),
         level: int(item.system.level),
         recall: int(item.system.recallCost),
         cost: costOf(item, text),

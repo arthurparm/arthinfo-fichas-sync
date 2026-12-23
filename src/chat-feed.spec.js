@@ -63,6 +63,26 @@ describe('startChatFeed', () => {
     expect(sent).toHaveLength(50);
     expect(sent[49]).toMatchObject({ id: 'm59', at: 59, name: 'Kirito', title: 't', private: false });
   });
+  it('envia as imagens do item e do domínio e diz de qual ficha saiu', async () => {
+    const actor = { id: 'a', getFlag: () => 'd-ana' };
+    game.actors = Object.assign([actor], { get: (id) => (id === 'a' ? actor : undefined) });
+    const content = { title: 't', img: 'eu.webp', itemImg: 'arma.webp', domain: { id: 'blade', img: 'dom.webp' } };
+    game.messages.contents = [message({ id: 'm', speaker: { actor: 'a' }, content })];
+    const images = { ensure: vi.fn(async () => {}) };
+    startChatFeed({ putFoundryChat }, deps({ images, imgOf: (path) => `ref:${path}` })).publish();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(images.ensure).toHaveBeenCalledWith(['eu.webp', 'arma.webp', 'dom.webp']);
+    expect(putFoundryChat.mock.calls[0][0][0]).toMatchObject({
+      draftId: 'd-ana', img: 'ref:eu.webp', itemImg: 'ref:arma.webp', domain: { id: 'blade', img: 'ref:dom.webp' },
+    });
+  });
+  it('marca o mestre falando por si, e não quando fala por um Ator', async () => {
+    const author = { id: 'gm', name: 'Mestre', isGM: true };
+    game.messages.contents = [message({ id: 'a', author, content: {} }), message({ id: 'b', author, content: {}, speaker: { actor: 'x', alias: 'Lobo' } })];
+    startChatFeed({ putFoundryChat }, deps()).publish();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(putFoundryChat.mock.calls[0][0].map(({ gm }) => gm)).toEqual([true, undefined]);
+  });
   it('quem não é o GM ativo não envia', async () => {
     startChatFeed({ putFoundryChat }, deps({ isActiveGM: () => false })).publish();
     await vi.advanceTimersByTimeAsync(500);

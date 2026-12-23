@@ -30,7 +30,7 @@ export function chatAudience(message, { users, actors }) {
 }
 
 /**
- * @param read mensagem -> { title, text, rolls, img } do sistema do mundo
+ * @param read mensagem -> { kind, title, text, rolls, img, itemImg, domain, ... } do sistema do mundo
  * @returns {{ publish: () => void }} agenda o envio do estado atual do chat
  */
 export function startChatFeed(apiClient, { read, images, imgOf, isActiveGM }) {
@@ -58,13 +58,19 @@ export function startChatFeed(apiClient, { read, images, imgOf, isActiveGM }) {
           console.warn(`Arthinfo Fichas | Mensagem ${message.id} do chat não pôde ser lida:`, error);
         }
       }
-      await images.ensure(entries.map(({ content }) => content.img).filter(Boolean));
+      await images.ensure(entries.flatMap(({ content }) => [content.img, content.itemImg, content.domain?.img]).filter(Boolean));
       const messages = entries.map(({ message, content }) => ({
         ...content,
         id: message.id,
         at: message.timestamp,
         name: message.alias || message.speaker?.alias || message.author?.name || '',
         img: imgOf(content.img),
+        ...(content.itemImg ? { itemImg: imgOf(content.itemImg) } : {}),
+        ...(content.domain ? { domain: { ...content.domain, img: imgOf(content.domain.img) } } : {}),
+        // O mestre falando por si, sem personagem.
+        ...(message.author?.isGM && !message.speaker?.actor ? { gm: true } : {}),
+        // De qual ficha saiu: a API devolve só se é a que está aberta.
+        draftId: readFlag(game.actors.get?.(message.speaker?.actor), 'draftId'),
         private: Boolean(message.whisper?.length || message.blind),
         audience: chatAudience(message, game),
       }));

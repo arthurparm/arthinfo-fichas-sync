@@ -24,6 +24,20 @@ async function changeFear(amount) {
   await ui.resources.updateFear(Math.max(0, Math.min(max, current + amount)));
 }
 
+/** O que o chat da ficha precisa saber, gravado na hora: a arma pode ser vendida depois. */
+function sourceFlags(actor, { source }) {
+  if (!source) return {};
+  if (source.action !== 'attack' && source.action !== 'damage') return { source };
+  const item = actor.items?.get?.(source.id);
+  const attack = item?.system?.attack ?? (source.id === 'unarmed' ? actor.system?.attack : null);
+  const itemImg = item?.img ?? attack?.img;
+  return {
+    source,
+    ...(itemImg ? { itemImg } : {}),
+    ...(source.action === 'damage' ? { damageTypes: [...(attack?.damage?.main?.type ?? [])] } : {}),
+  };
+}
+
 export async function postDaggerheartRoll(actor, roll) {
   const duality = roll?.kind === 'duality' && Array.isArray(roll.dice);
   const detail = duality
@@ -35,7 +49,12 @@ export async function postDaggerheartRoll(actor, roll) {
       ].join('')
     : '';
   // O chat da ficha monta a rolagem por estas flags, sem ler o texto da mensagem.
-  const flags = duality ? { dice: roll.dice.slice(0, 2), label: roll.label, reaction: roll.reaction === true } : {};
+  const flags = {
+    ...sourceFlags(actor, roll),
+    ...(duality ? { dice: roll.dice.slice(0, 2), label: roll.label, reaction: roll.reaction === true } : {}),
+    ...(roll.note ? { note: roll.note } : {}),
+    ...(roll.flipOf ? { flipOf: roll.flipOf } : {}),
+  };
   const posted = await postSiteRollToChat(actor, roll, { detail, flags });
   // Teste de reação não gera Medo.
   if (!posted || !duality || roll.reaction) return;
