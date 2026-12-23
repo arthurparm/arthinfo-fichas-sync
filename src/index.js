@@ -304,6 +304,15 @@ function sendsChangesOf(userId) {
   return Boolean(worldAdapter()) && fromPlayer && game.user.id === game.users.activeGM?.id;
 }
 
+// O mestre mudou a regra do mundo: nenhum Ator muda, então a ficha não saberia.
+for (const hook of ['createSetting', 'updateSetting']) {
+  Hooks.on(hook, (setting) => {
+    if (!syncManager || game.user.id !== game.users.activeGM?.id || !worldAdapter()?.isWorldRule?.(setting.key)) return;
+    // O sistema relê a configuração neste mesmo evento.
+    setTimeout(() => game.actors.forEach((actor) => syncManager.handleActorUpdate(actor, {})));
+  });
+}
+
 Hooks.on('updateActor', (actor, changes, options, userId) => {
   if (!sendsChangesOf(userId)) return;
   syncManager.handleActorUpdate(actor, changes);

@@ -98,7 +98,7 @@ function buildEvaluatedRoll(roll) {
 // Rolagem "só para o mestre": vai como sussurro. Quem publica é o mestre, então os
 // donos do Ator entram na lista para o jogador ver a própria rolagem no chat. Se quem
 // rolou foi o mestre (gmOnly), o jogador não vê.
-function privateRecipients(actor, gmOnly) {
+export function privateRecipients(actor, gmOnly) {
   return (game.users?.filter((user) => user.isGM || (!gmOnly && actor.testUserPermission(user, 'OWNER'))) ?? []).map((user) => user.id);
 }
 

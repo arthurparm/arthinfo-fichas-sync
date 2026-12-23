@@ -69,7 +69,7 @@ function costOf(item, text) {
   return costFromText(text);
 }
 
-function resolvedFormula(value, rollData) {
+export function resolvedFormula(value, rollData) {
   const formula = value?.getFormula?.();
   if (!formula) return '';
   return simpleFormula(String(Roll.replaceFormulaData(String(formula), rollData)).trim());

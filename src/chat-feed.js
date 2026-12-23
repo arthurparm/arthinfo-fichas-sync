@@ -25,7 +25,7 @@ export function chatAudience(message, { users, actors }) {
     // Dois donos: a API não sabe qual deles abriu a ficha, então precisam ler os dois.
     const allRead = owners.length > 0 && owners.every((user) => readers.has(user.id));
     const ownSiteRoll =
-      Boolean(readFlag(message, 'rollId')) && !readFlag(message, 'gmOnly') && message.speaker?.actor === actor.id;
+      Boolean(readFlag(message, 'rollId') || readFlag(message, 'restId')) && !readFlag(message, 'gmOnly') && message.speaker?.actor === actor.id;
     if (allRead || ownSiteRoll) drafts.push(draftId);
   }
   // Sussurro entre jogadores não é do mestre, mesmo saindo do computador dele.

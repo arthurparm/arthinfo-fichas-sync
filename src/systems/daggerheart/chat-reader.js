@@ -155,7 +155,10 @@ function systemCard(message) {
     };
   }
   const moves = textsOf(body, '.downtime-move .title');
-  return moves.length ? { kind: 'downtime', title: visibleText(message.title) || 'Descanso', text: '', rolls: [], moves } : null;
+  if (!moves.length) return null;
+  // Pedido pela ficha: o id é como ela sabe que o descanso chegou.
+  const rollId = readFlag(message, 'restId') || undefined;
+  return defined({ kind: 'downtime', title: visibleText(message.title) || 'Descanso', text: '', rolls: [], moves, rollId });
 }
 
 // ---- Rolagem feita na ficha: o módulo publicou com os dados do servidor nas flags. ----

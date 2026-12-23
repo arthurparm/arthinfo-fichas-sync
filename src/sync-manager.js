@@ -463,7 +463,7 @@ export class SyncManager {
             return;
           }
           if (message.rest) {
-            await applyRest(actor, message.rest);
+            await (adapter?.rest ?? applyRest)(actor, message.rest);
             return;
           }
           if (message.spellSlot) {
